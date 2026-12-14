@@ -6,13 +6,24 @@ namespace Kalle\Pdf\Tests\Unit;
 
 use Kalle\Pdf\Exception\UnsupportedTextException;
 use Kalle\Pdf\Internal\Font\FontAssetStore;
+use Kalle\Pdf\Internal\Text\EncodedText;
 use Kalle\Pdf\Internal\Text\FontReference;
 use Kalle\Pdf\Internal\Text\TextEncoder;
 use Kalle\Pdf\Internal\Text\TextRun;
+use Kalle\Pdf\Tests\Support\TrueTypeFixture;
+use Kalle\Pdf\UnsupportedTextBehavior;
+use LogicException;
 use PHPUnit\Framework\TestCase;
 
 final class TextEncoderTest extends TestCase
 {
+    private const string NOTO_MONO = __DIR__ . '/../Fixtures/fonts/NotoMono-Regular.ttf';
+
+    protected function tearDown(): void
+    {
+        TrueTypeFixture::removeWrittenFiles();
+    }
+
     public function testEncodeEscapesPdfLiteralStringCharacters(): void
     {
         $encoder = new TextEncoder();
@@ -44,14 +55,16 @@ final class TextEncoderTest extends TestCase
     public function testEncodeChecksEmbeddedFontAgainstRegisteredAsset(): void
     {
         $store = new FontAssetStore();
-        $reference = $store->resolvePath(__DIR__ . '/../Fixtures/fonts/NotoMono-Regular.ttf');
+        $reference = $store->resolvePath(self::NOTO_MONO);
         $encoder = new TextEncoder($store->snapshot());
         $textRun = new TextRun('Łódź', FontReference::embedded($reference));
 
         self::assertMatchesRegularExpression('/^[0-9A-F]+$/', $encoder->encode($textRun));
-        self::assertSame([321, 243, 100, 378], $encoder->encodeBytes($textRun)->codePoints());
-        self::assertTrue($encoder->encodeBytes($textRun)->isHexEncoded());
-        self::assertSame(2, $encoder->encodeBytes($textRun)->codeUnitByteLength());
+        self::assertCount(1, $encoder->encodeBytes($textRun));
+        self::assertSame([321, 243, 100, 378], $encoder->encodeBytes($textRun)[0]->codePoints());
+        self::assertTrue($encoder->encodeBytes($textRun)[0]->isHexEncoded());
+        self::assertSame(2, $encoder->encodeBytes($textRun)[0]->codeUnitByteLength());
+        self::assertSame('ttf:' . $reference->key(), $encoder->encodeBytes($textRun)[0]->font()->key());
     }
 
     public function testEncodeBytesSharesTheSameValidatedEncodingPath(): void
@@ -59,19 +72,210 @@ final class TextEncoderTest extends TestCase
         $encoder = new TextEncoder();
         $textRun = new TextRun('Measure me', FontReference::helvetica());
 
-        self::assertSame('Measure me', $encoder->encodeBytes($textRun)->bytes());
+        self::assertSame('Measure me', $encoder->encodeBytes($textRun)[0]->bytes());
     }
 
     public function testEncodeBytesSupportsUtf8TextForEmbeddedFonts(): void
     {
         $store = new FontAssetStore();
-        $reference = $store->resolvePath(__DIR__ . '/../Fixtures/fonts/NotoMono-Regular.ttf');
+        $reference = $store->resolvePath(self::NOTO_MONO);
         $encoder = new TextEncoder($store->snapshot());
-        $encoded = $encoder->encodeBytes(new TextRun('Žluť', FontReference::embedded($reference)));
+        $encoded = $encoder->encodeBytes(new TextRun('Žluť', FontReference::embedded($reference)))[0];
 
         self::assertSame([381, 108, 117, 357], $encoded->codePoints());
         self::assertSame(2, $encoded->codeUnitByteLength());
         self::assertTrue($encoded->isHexEncoded());
         self::assertCount(4, $encoded->codeUnits());
+    }
+
+    public function testEncodeBytesYieldsNoSegmentsForEmptyText(): void
+    {
+        $encoder = new TextEncoder();
+
+        self::assertSame([], $encoder->encodeBytes(new TextRun('', FontReference::helvetica())));
+        self::assertSame('', $encoder->encode(new TextRun('', FontReference::helvetica())));
+    }
+
+    public function testFallbackFontOnlyTakesTheCharactersTheSelectedFontLacks(): void
+    {
+        $store = new FontAssetStore();
+        $store->addFallbackFont($store->resolvePath(self::NOTO_MONO));
+        $fallbackKey = 'ttf:' . $store->fallbackFonts()[0]->key();
+        $encoder = new TextEncoder($store->snapshot());
+
+        $segments = $encoder->encodeBytes(new TextRun('AŁB Ж C', FontReference::helvetica()));
+
+        self::assertCount(5, $segments);
+        self::assertSegment($segments[0], 'base:Helvetica', 'A', [0x41]);
+        self::assertSegment($segments[1], $fallbackKey, pack('n', 259), [0x141], true);
+        self::assertSegment($segments[2], 'base:Helvetica', 'B ', [0x42, 0x20]);
+        self::assertSegment($segments[3], $fallbackKey, pack('n', 432), [0x416], true);
+        self::assertSegment($segments[4], 'base:Helvetica', ' C', [0x20, 0x43]);
+    }
+
+    public function testConsecutiveFallbackCharactersMergeIntoOneSegment(): void
+    {
+        $store = new FontAssetStore();
+        $store->addFallbackFont($store->resolvePath(TrueTypeFixture::write('cyrillic', [0x416 => 1, 0x436 => 2], [500, 600, 600])));
+        $fallbackKey = 'ttf:' . $store->fallbackFonts()[0]->key();
+        $encoder = new TextEncoder($store->snapshot());
+
+        $segments = $encoder->encodeBytes(new TextRun('ЖжAЖ', FontReference::helvetica()));
+
+        self::assertCount(3, $segments);
+        self::assertSegment($segments[0], $fallbackKey, pack('n', 1) . pack('n', 2), [0x416, 0x436], true);
+        self::assertSegment($segments[1], 'base:Helvetica', 'A', [0x41]);
+        self::assertSegment($segments[2], $fallbackKey, pack('n', 1), [0x416], true);
+    }
+
+    public function testFirstFallbackFontThatCoversACharacterWins(): void
+    {
+        $store = new FontAssetStore();
+        $primary = $store->resolvePath(TrueTypeFixture::write('narrow', [0x41 => 1], [500, 600]));
+        $first = $store->resolvePath(TrueTypeFixture::write('first', [0x416 => 1], [500, 700]));
+        $store->addFallbackFont($first);
+        $store->addFallbackFont($store->resolvePath(TrueTypeFixture::write('second', [0x416 => 1], [500, 800])));
+        $encoder = new TextEncoder($store->snapshot());
+
+        $segments = $encoder->encodeBytes(new TextRun('Ж', FontReference::embedded($primary)));
+
+        self::assertCount(1, $segments);
+        self::assertSegment($segments[0], 'ttf:' . $first->key(), pack('n', 1), [0x416], true);
+    }
+
+    public function testRegisteringTheSameFallbackTwiceKeepsTheChainUnique(): void
+    {
+        $store = new FontAssetStore();
+        $reference = $store->resolvePath(self::NOTO_MONO);
+        $store->addFallbackFont($reference);
+        $store->addFallbackFont($reference);
+
+        self::assertCount(1, $store->fallbackFonts());
+    }
+
+    public function testUnsupportedCharacterFailsWhenNoFallbackCoversIt(): void
+    {
+        $store = new FontAssetStore();
+        $store->addFallbackFont($store->resolvePath(self::NOTO_MONO));
+        $encoder = new TextEncoder($store->snapshot());
+
+        $this->expectException(UnsupportedTextException::class);
+        $this->expectExceptionMessage('Character U+4E2D is not covered by font "Helvetica" or any of the 1 registered fallback fonts.');
+
+        $encoder->encodeBytes(new TextRun('A中B', FontReference::helvetica()));
+    }
+
+    public function testUnsupportedCharacterIsReplacedFromTheFallbackFont(): void
+    {
+        $store = new FontAssetStore();
+        $store->addFallbackFont($store->resolvePath(self::NOTO_MONO));
+        $store->setUnsupportedTextBehavior(UnsupportedTextBehavior::Replace);
+        $fallbackKey = 'ttf:' . $store->fallbackFonts()[0]->key();
+        $encoder = new TextEncoder($store->snapshot());
+
+        $segments = $encoder->encodeBytes(new TextRun('A中B', FontReference::helvetica()));
+
+        self::assertCount(3, $segments);
+        self::assertSegment($segments[0], 'base:Helvetica', 'A', [0x41]);
+        self::assertSegment($segments[1], $fallbackKey, pack('n', 589), [0xFFFD], true);
+        self::assertSegment($segments[2], 'base:Helvetica', 'B', [0x42]);
+    }
+
+    public function testUnsupportedCharacterIsDroppedWhenNoFontHasTheReplacementCharacter(): void
+    {
+        $store = new FontAssetStore();
+        $store->addFallbackFont($store->resolvePath(TrueTypeFixture::write('narrow', [0x41 => 1], [500, 600])));
+        $store->setUnsupportedTextBehavior(UnsupportedTextBehavior::Replace);
+        $encoder = new TextEncoder($store->snapshot());
+
+        $segments = $encoder->encodeBytes(new TextRun('A中B', FontReference::helvetica()));
+
+        self::assertCount(1, $segments);
+        self::assertSegment($segments[0], 'base:Helvetica', 'AB', [0x41, 0x42]);
+    }
+
+    public function testReplacementAlsoWorksWithoutAnyFallbackFont(): void
+    {
+        $store = new FontAssetStore();
+        $notoMono = $store->resolvePath(self::NOTO_MONO);
+        $store->setUnsupportedTextBehavior(UnsupportedTextBehavior::Replace);
+        $encoder = new TextEncoder($store->snapshot());
+
+        // Helvetica has no U+FFFD, so the character is dropped.
+        self::assertSegment(
+            $encoder->encodeBytes(new TextRun('A中B', FontReference::helvetica()))[0],
+            'base:Helvetica',
+            'AB',
+            [0x41, 0x42]
+        );
+
+        // Noto Mono has U+FFFD and uses it.
+        self::assertSegment(
+            $encoder->encodeBytes(new TextRun('A中', FontReference::embedded($notoMono)))[0],
+            'ttf:' . $notoMono->key(),
+            pack('n', 36) . pack('n', 589),
+            [0x41, 0xFFFD],
+            true
+        );
+    }
+
+    public function testInvalidUtf8IsRejectedInEveryBehavior(): void
+    {
+        $store = new FontAssetStore();
+        $store->addFallbackFont($store->resolvePath(self::NOTO_MONO));
+        $store->setUnsupportedTextBehavior(UnsupportedTextBehavior::Replace);
+
+        $this->expectException(UnsupportedTextException::class);
+        $this->expectExceptionMessage('valid UTF-8');
+
+        (new TextEncoder($store->snapshot()))->encodeBytes(new TextRun("A\xB1B", FontReference::helvetica()));
+    }
+
+    public function testEmbeddedSelectedFontFallsBackToAnotherEmbeddedFont(): void
+    {
+        $store = new FontAssetStore();
+        $notoMono = $store->resolvePath(self::NOTO_MONO);
+        $store->addFallbackFont($store->resolvePath(TrueTypeFixture::write('cjk', [0x4E2D => 1], [500, 700])));
+        $encoder = new TextEncoder($store->snapshot());
+
+        $segments = $encoder->encodeBytes(new TextRun('A中B', FontReference::embedded($notoMono)));
+
+        self::assertCount(3, $segments);
+        self::assertSegment($segments[0], 'ttf:' . $notoMono->key(), pack('n', 36), [0x41], true);
+        self::assertSegment($segments[1], 'ttf:' . $store->fallbackFonts()[0]->key(), pack('n', 1), [0x4E2D], true);
+        self::assertSegment($segments[2], 'ttf:' . $notoMono->key(), pack('n', 37), [0x42], true);
+    }
+
+    public function testFormat12CmapReachesCodePointsBeyondTheBmp(): void
+    {
+        $store = new FontAssetStore();
+        $emoji = $store->resolvePath(TrueTypeFixture::write('emoji', [0x1F600 => 1, 0x1F601 => 2], [500, 600, 700], 1000, [12]));
+        $encoder = new TextEncoder($store->snapshot());
+
+        $segments = $encoder->encodeBytes(new TextRun("\u{1F600}", FontReference::embedded($emoji)));
+
+        self::assertSegment($segments[0], 'ttf:' . $emoji->key(), pack('n', 1), [0x1F600], true);
+    }
+
+    public function testEncodeRejectsRunsThatSpanMoreThanOneFont(): void
+    {
+        $store = new FontAssetStore();
+        $store->addFallbackFont($store->resolvePath(self::NOTO_MONO));
+        $encoder = new TextEncoder($store->snapshot());
+
+        $this->expectException(LogicException::class);
+
+        $encoder->encode(new TextRun('AŁB', FontReference::helvetica()));
+    }
+
+    /**
+     * @param list<int> $codePoints
+     */
+    private static function assertSegment(EncodedText $segment, string $fontKey, string $bytes, array $codePoints, bool $hexEncoded = false): void
+    {
+        self::assertSame($fontKey, $segment->font()->key());
+        self::assertSame($bytes, $segment->bytes());
+        self::assertSame($codePoints, $segment->codePoints());
+        self::assertSame($hexEncoded, $segment->isHexEncoded());
     }
 }

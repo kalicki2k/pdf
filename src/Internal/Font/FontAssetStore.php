@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kalle\Pdf\Internal\Font;
 
+use Kalle\Pdf\UnsupportedTextBehavior;
 use LogicException;
 
 final class FontAssetStore
@@ -13,6 +14,11 @@ final class FontAssetStore
 
     /** @var array<string, TrueTypeFontAsset> */
     private array $fonts = [];
+
+    /** @var list<FontAssetReference> */
+    private array $fallbackFonts = [];
+
+    private UnsupportedTextBehavior $unsupportedTextBehavior = UnsupportedTextBehavior::Fail;
 
     public function resolvePath(string $path): FontAssetReference
     {
@@ -48,9 +54,41 @@ final class FontAssetStore
         return $font;
     }
 
+    /**
+     * Appends a font to the ordered fallback chain unless it is already part of it.
+     */
+    public function addFallbackFont(FontAssetReference $reference): void
+    {
+        foreach ($this->fallbackFonts as $fallbackFont) {
+            if ($fallbackFont->key() === $reference->key()) {
+                return;
+            }
+        }
+
+        $this->fallbackFonts[] = $reference;
+    }
+
+    /**
+     * @return list<FontAssetReference>
+     */
+    public function fallbackFonts(): array
+    {
+        return $this->fallbackFonts;
+    }
+
+    public function setUnsupportedTextBehavior(UnsupportedTextBehavior $unsupportedTextBehavior): void
+    {
+        $this->unsupportedTextBehavior = $unsupportedTextBehavior;
+    }
+
+    public function unsupportedTextBehavior(): UnsupportedTextBehavior
+    {
+        return $this->unsupportedTextBehavior;
+    }
+
     public function snapshot(): FontAssetCollection
     {
-        return new FontAssetCollection($this->fonts);
+        return new FontAssetCollection($this->fonts, $this->fallbackFonts, $this->unsupportedTextBehavior);
     }
 
     /**

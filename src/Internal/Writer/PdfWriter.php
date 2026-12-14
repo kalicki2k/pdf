@@ -25,6 +25,7 @@ use Kalle\Pdf\Internal\PdfImport\Syntax\PdfNumberValue;
 use Kalle\Pdf\Internal\Text\FontReference;
 use Kalle\Pdf\Internal\Text\FontTextUsage;
 use Kalle\Pdf\Internal\Text\TextEncoder;
+use Kalle\Pdf\Internal\Text\TextMeasurer;
 use Kalle\Pdf\Internal\Text\ToUnicodeCMapBuilder;
 use LogicException;
 
@@ -35,7 +36,8 @@ final class PdfWriter
         $registry = new ObjectRegistry();
         $crossReferenceTable = new CrossReferenceTable();
         $resources = new ResourceRegistry();
-        $resourcePlanner = new PageResourcePlanner($definition->imageAssets());
+        $originalTextEncoder = new TextEncoder($definition->fontAssets());
+        $resourcePlanner = new PageResourcePlanner($definition->imageAssets(), $originalTextEncoder);
         $pageResourceUsages = [];
         $pages = $definition->pages();
         $metadata = $definition->metadata();
@@ -51,14 +53,13 @@ final class PdfWriter
             $pageResourceUsages[] = $resourcePlanner->plan($page, $resources);
         }
 
-        $originalTextEncoder = new TextEncoder($definition->fontAssets());
         $optimizedFontAssets = $this->buildOptimizedFontAssets(
             $definition->fontAssets(),
             $resources,
             $this->collectEmbeddedFontCodePointMappings($definition, $resources, $originalTextEncoder)
         );
         $textEncoder = new TextEncoder($optimizedFontAssets);
-        $contentRenderer = new PageContentRenderer($textEncoder);
+        $contentRenderer = new PageContentRenderer($textEncoder, new TextMeasurer($optimizedFontAssets));
         $toUnicodeCMapBuilder = new ToUnicodeCMapBuilder();
         $fontTextUsages = $this->collectFontTextUsages($definition, $resources, $textEncoder);
 
@@ -283,29 +284,30 @@ final class PdfWriter
                     continue;
                 }
 
-                $font = $operation->textRun()->font();
+                foreach ($textEncoder->encodeBytes($operation->textRun()) as $encodedText) {
+                    $font = $encodedText->font();
 
-                if (!$font->isEmbedded()) {
-                    continue;
-                }
-
-                $resourceName = $resources->fontResourceName($font);
-                $encodedText = $textEncoder->encodeBytes($operation->textRun());
-                $codePointMappings[$resourceName] ??= [];
-
-                foreach ($encodedText->codePoints() as $index => $codePoint) {
-                    $originalGlyphId = $encodedText->codeUnits()[$index];
-                    $existingGlyphId = $codePointMappings[$resourceName][$codePoint] ?? null;
-
-                    if ($existingGlyphId !== null && $existingGlyphId !== $originalGlyphId) {
-                        throw new InvalidDocumentException(sprintf(
-                            'Font "%s" cannot build a stable embedded subset because code point U+%04X resolves to multiple glyphs.',
-                            $font->key(),
-                            $codePoint
-                        ));
+                    if (!$font->isEmbedded()) {
+                        continue;
                     }
 
-                    $codePointMappings[$resourceName][$codePoint] = $originalGlyphId;
+                    $resourceName = $resources->fontResourceName($font);
+                    $codePointMappings[$resourceName] ??= [];
+
+                    foreach ($encodedText->codePoints() as $index => $codePoint) {
+                        $originalGlyphId = $encodedText->codeUnits()[$index];
+                        $existingGlyphId = $codePointMappings[$resourceName][$codePoint] ?? null;
+
+                        if ($existingGlyphId !== null && $existingGlyphId !== $originalGlyphId) {
+                            throw new InvalidDocumentException(sprintf(
+                                'Font "%s" cannot build a stable embedded subset because code point U+%04X resolves to multiple glyphs.',
+                                $font->key(),
+                                $codePoint
+                            ));
+                        }
+
+                        $codePointMappings[$resourceName][$codePoint] = $originalGlyphId;
+                    }
                 }
             }
         }
@@ -350,7 +352,11 @@ final class PdfWriter
             $optimizedFonts[$font->key] = $subsetBuilder->build($font, $codePointMapping);
         }
 
-        return new FontAssetCollection($optimizedFonts);
+        return new FontAssetCollection(
+            $optimizedFonts,
+            $originalFontAssets->fallbackFonts(),
+            $originalFontAssets->unsupportedTextBehavior()
+        );
     }
 
     private function buildCatalogObject(int $pagesObjectId, ?int $outlineRootObjectId): string
@@ -985,26 +991,27 @@ final class PdfWriter
                     continue;
                 }
 
-                $font = $operation->textRun()->font();
-                $resourceName = $resources->fontResourceName($font);
-                $encodedText = $textEncoder->encodeBytes($operation->textRun());
-                $codeUnitByteLengths[$resourceName] ??= $encodedText->codeUnitByteLength();
-                $usageMaps[$resourceName] ??= [];
-                $codeUnits = $encodedText->codeUnits();
+                foreach ($textEncoder->encodeBytes($operation->textRun()) as $encodedText) {
+                    $font = $encodedText->font();
+                    $resourceName = $resources->fontResourceName($font);
+                    $codeUnitByteLengths[$resourceName] ??= $encodedText->codeUnitByteLength();
+                    $usageMaps[$resourceName] ??= [];
+                    $codeUnits = $encodedText->codeUnits();
 
-                foreach ($codeUnits as $index => $codeUnit) {
-                    $codePoint = $encodedText->codePoints()[$index];
-                    $existingCodePoint = $usageMaps[$resourceName][$codeUnit] ?? null;
+                    foreach ($codeUnits as $index => $codeUnit) {
+                        $codePoint = $encodedText->codePoints()[$index];
+                        $existingCodePoint = $usageMaps[$resourceName][$codeUnit] ?? null;
 
-                    if ($existingCodePoint !== null && $existingCodePoint !== $codePoint) {
-                        throw new InvalidDocumentException(sprintf(
-                            'Font "%s" cannot build a stable ToUnicode mapping because multiple characters map to glyph code %d.',
-                            $font->key(),
-                            $codeUnit
-                        ));
+                        if ($existingCodePoint !== null && $existingCodePoint !== $codePoint) {
+                            throw new InvalidDocumentException(sprintf(
+                                'Font "%s" cannot build a stable ToUnicode mapping because multiple characters map to glyph code %d.',
+                                $font->key(),
+                                $codeUnit
+                            ));
+                        }
+
+                        $usageMaps[$resourceName][$codeUnit] = $codePoint;
                     }
-
-                    $usageMaps[$resourceName][$codeUnit] = $codePoint;
                 }
             }
         }

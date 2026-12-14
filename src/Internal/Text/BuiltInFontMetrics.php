@@ -32,10 +32,38 @@ final class BuiltInFontMetrics
             556, 556, 556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500,
     ];
 
+    /**
+     * Vertical Helvetica metrics per 1000 units from the Adobe core font metrics. The core fonts do not
+     * declare a strikeout position, so it is centered on the x-height like font engines synthesize it.
+     */
+    private const array HELVETICA_VERTICAL_METRICS = [
+        'ascent' => 718,
+        'descent' => -207,
+        'capHeight' => 718,
+        'xHeight' => 523,
+        'underlinePosition' => -100,
+        'underlineThickness' => 50,
+        'strikeoutPosition' => 262,
+    ];
+
     public static function for(BaseFont $baseFont): FontMetrics
     {
+        $vertical = self::HELVETICA_VERTICAL_METRICS;
+
         return match ($baseFont) {
-            BaseFont::Helvetica => new FontMetrics(self::HELVETICA_WIDTHS, 278),
+            BaseFont::Helvetica => new FontMetrics(
+                self::HELVETICA_WIDTHS,
+                278,
+                $vertical['ascent'],
+                $vertical['descent'],
+                0,
+                $vertical['capHeight'],
+                $vertical['xHeight'],
+                $vertical['underlinePosition'],
+                $vertical['underlineThickness'],
+                $vertical['strikeoutPosition'],
+                $vertical['underlineThickness']
+            ),
         };
     }
 }

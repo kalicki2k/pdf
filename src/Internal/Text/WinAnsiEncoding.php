@@ -40,6 +40,11 @@ final class WinAnsiEncoding
     ];
 
     /**
+     * @var array<int, int<0, 255>>|null
+     */
+    private static ?array $codePointToByte = null;
+
+    /**
      * @return array<int, int>
      */
     public static function codePointsByByte(): array
@@ -68,6 +73,28 @@ final class WinAnsiEncoding
         return $mapping[$byte] ?? null;
     }
 
+    /**
+     * Returns the WinAnsi byte of a code point or null when the encoding has no byte for it.
+     *
+     * @return int<0, 255>|null
+     */
+    public static function byteForCodePoint(int $codePoint): ?int
+    {
+        if (($codePoint >= 0x00 && $codePoint <= 0x7F) || ($codePoint >= 0xA0 && $codePoint <= 0xFF)) {
+            return $codePoint;
+        }
+
+        return self::codePointToByte()[$codePoint] ?? null;
+    }
+
+    /**
+     * @return array<int, int<0, 255>>
+     */
+    private static function codePointToByte(): array
+    {
+        return self::$codePointToByte ??= array_flip(self::BYTE_TO_CODE_POINT);
+    }
+
     public static function encode(string $text): EncodedText
     {
         $characters = preg_split('//u', $text, -1, PREG_SPLIT_NO_EMPTY);
@@ -78,17 +105,10 @@ final class WinAnsiEncoding
 
         $bytes = '';
         $codePoints = [];
-        $reverseMap = array_flip(self::BYTE_TO_CODE_POINT);
 
         foreach ($characters as $character) {
             $codePoint = mb_ord($character, 'UTF-8');
-            $byte = null;
-
-            if (($codePoint >= 0x00 && $codePoint <= 0x7F) || ($codePoint >= 0xA0 && $codePoint <= 0xFF)) {
-                $byte = $codePoint;
-            } elseif (isset($reverseMap[$codePoint])) {
-                $byte = $reverseMap[$codePoint];
-            }
+            $byte = self::byteForCodePoint($codePoint);
 
             if ($byte === null) {
                 throw new UnsupportedTextException(sprintf(
@@ -101,6 +121,6 @@ final class WinAnsiEncoding
             $codePoints[] = $codePoint;
         }
 
-        return new EncodedText($bytes, $codePoints);
+        return new EncodedText(FontReference::helvetica(), $bytes, $codePoints);
     }
 }

@@ -33,6 +33,7 @@ use Kalle\Pdf\Internal\Navigation\TableOfContentsRowLayout;
 use Kalle\Pdf\Internal\PdfImport\ImportedPdfPageAssetReference;
 use Kalle\Pdf\Internal\PdfImport\ImportedPdfPageAssetStore;
 use Kalle\Pdf\Internal\PdfImport\PdfFileImporter;
+use Kalle\Pdf\Internal\Text\FontMetricsResolver;
 use Kalle\Pdf\Internal\Text\FontReference;
 use Kalle\Pdf\Internal\Text\TextMeasurer;
 use Kalle\Pdf\Internal\Text\TextRun;
@@ -449,7 +450,68 @@ final class Document
     }
 
     /**
-     * Measure text width in PDF points for the current alpha text scope.
+     * Register an embedded TrueType font as a fallback for every text of this document.
+     *
+     * A character that the selected font does not cover is taken from the first registered fallback font
+     * that has it. Registering the same file again keeps its position in the chain.
+     *
+     * @throws InvalidFontException
+     * @throws UnsupportedFontException
+     */
+    public function registerFallbackFont(string $path): Font
+    {
+        $reference = $this->fontAssets->resolvePath($path);
+        $this->fontAssets->addFallbackFont($reference);
+
+        return new Font(
+            FontReference::embedded($reference),
+            $this->contextId
+        );
+    }
+
+    /**
+     * Choose what happens to a character that neither the selected font nor any fallback font covers.
+     */
+    public function setUnsupportedTextBehavior(UnsupportedTextBehavior $behavior): self
+    {
+        $this->fontAssets->setUnsupportedTextBehavior($behavior);
+
+        return $this;
+    }
+
+    /**
+     * Vertical metrics of a registered font, or of the built-in Helvetica when no font is given.
+     *
+     * @throws ValidationException
+     */
+    public function fontMetrics(?Font $font = null): FontMetrics
+    {
+        if ($font !== null && $font->documentContextId() !== $this->contextId) {
+            throw new ValidationException('The provided font was registered on a different document.');
+        }
+
+        $metrics = (new FontMetricsResolver($this->fontAssets->snapshot()))->resolve(
+            $font?->reference() ?? FontReference::helvetica()
+        );
+
+        return new FontMetrics(
+            $metrics->ascent() / 1000,
+            $metrics->descent() / 1000,
+            $metrics->lineGap() / 1000,
+            $metrics->capHeight() / 1000,
+            $metrics->xHeight() === null ? null : $metrics->xHeight() / 1000,
+            $metrics->underlinePosition() / 1000,
+            $metrics->underlineThickness() / 1000,
+            $metrics->strikeoutPosition() / 1000,
+            $metrics->strikeoutThickness() / 1000
+        );
+    }
+
+    /**
+     * Measure text width in PDF points with the same font resolution that rendering uses.
+     *
+     * Character spacing is counted between characters only, so the width never includes spacing after the
+     * last character.
      *
      * @throws ValidationException
      * @throws UnsupportedTextException
@@ -465,7 +527,8 @@ final class Document
 
         return (new TextMeasurer($this->fontAssets->snapshot()))->measure(
             new TextRun($text, $font?->reference() ?? FontReference::helvetica()),
-            $fontSize
+            $fontSize,
+            $options?->characterSpacing() ?? 0.0
         );
     }
 
@@ -1426,10 +1489,24 @@ final class Document
      */
     private function importPageOperations(Page $sourcePage, Document $source): array
     {
+        $this->importFallbackFonts($source);
+
         return array_map(
             fn (PageOperation $operation): PageOperation => $this->importPageOperation($operation, $source),
             $sourcePage->operations()
         );
+    }
+
+    /**
+     * Imported pages keep rendering: the fallback fonts of the source are appended to this document's chain.
+     */
+    private function importFallbackFonts(Document $source): void
+    {
+        foreach ($source->fontAssetStore()->fallbackFonts() as $fallbackFont) {
+            $this->fontAssets->addFallbackFont(
+                $this->fontAssets->importAsset($source->fontAssetStore()->fontFor($fallbackFont))
+            );
+        }
     }
 
     /**
@@ -1446,7 +1523,10 @@ final class Document
                 $operation->x(),
                 $operation->y(),
                 $operation->fontSize(),
-                $operation->color()
+                $operation->color(),
+                $operation->underline(),
+                $operation->strikethrough(),
+                $operation->characterSpacing()
             );
         }
 

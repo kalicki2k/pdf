@@ -101,13 +101,17 @@ External PDF import now uses a similarly isolated ownership layer under `Kalle\P
 
 Text measurement now sits beside rendering rather than inside it:
 
-- `TextEncoder` is now a font-dependent validation and PDF-encoding boundary
+- `TextEncoder` is the validation and PDF-encoding boundary and splits a run into consecutive single-font segments
 - built-in Helvetica stays on the existing WinAnsi byte path
-- embedded TrueType fonts now map UTF-8 code points directly to glyph ids and emit two-byte hex text strings for the PDF content stream
+- embedded TrueType fonts map UTF-8 code points directly to glyph ids, through `cmap` format 12 where a font provides it, and emit two-byte hex text strings for the PDF content stream
+- `Document::registerFallbackFont()` appends to the ordered fallback chain kept in `FontAssetStore`; a character the selected font lacks is encoded for the first chain font that has it, so measurement, resource planning, subsetting, `/ToUnicode` and rendering share one segmentation
+- `PageResourcePlanner` registers a font resource per segment, so a selected font whose characters all came from fallback fonts does not become a page resource
 - `PdfWriter` collects embedded-font glyph usage first, builds deterministic writer-local subset assets, and then re-encodes text against those subset glyph ids for rendering and `/ToUnicode`
 - `ToUnicodeCMapBuilder` derives PDF `/ToUnicode` CMaps from the actual encoded font-code usage collected during writing
-- `FontMetricsResolver` resolves built-in or embedded font widths for the current alpha scope
-- `TextMeasurer` calculates widths in PDF points without touching page operations or PDF syntax generation
+- `FontMetricsResolver` resolves widths and vertical metrics for built-in or embedded fonts
+- `TextMeasurer` calculates widths in PDF points without touching page operations or PDF syntax generation; character spacing is added between characters only
+- `PageContentRenderer` writes character spacing through `Tc` inside a saved graphics state and lowers underline and strikethrough onto filled rectangles derived from the metrics of the selected font
+- `Document::fontMetrics()` exposes the resolved vertical metrics per em as a public value object
 
 Wrapped text blocks sit one level above that:
 
@@ -253,7 +257,7 @@ The current internal split is deliberately incremental:
 - external PDF pages are rendered through isolated imported-page Form XObjects, so foreign resource namespaces stay separate from generated document font/image resources
 - `TextEncoder` owns the PDF text-string encoding step instead of the operation objects
 - `WinAnsiEncoding` defines the current alpha text encoding boundary explicitly
-- embedded TrueType text now follows a simple UTF-8 codepoint-to-glyph path without introducing shaping or fallback logic
+- embedded TrueType text follows a simple UTF-8 codepoint-to-glyph path; fallback fonts are resolved per character without introducing shaping
 - `ToUnicodeCMapBuilder` reuses the actual encoded font-code usage so rendering, measurement and extraction fidelity do not drift apart
 - `TextMeasurer` uses the same encoding boundary plus resolved font metrics for width calculation
 - `TextBlockLayouter` owns the current line-breaking and horizontal alignment policy independently from PDF syntax emission

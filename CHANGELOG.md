@@ -29,12 +29,23 @@ The project uses a simple changelog with explicit alpha scope notes instead of r
 - Automatic glyph-usage-based subsetting for embedded TrueType fonts on the composite Type0/CIDFontType2 path
 - External PDF append from classic non-encrypted PDF files on disk via `Document::appendPdf(...)`
 - PNG support for every color type, bit depths 1/2/4/8/16, Adam7 interlacing and `tRNS` transparency, with alpha written as PDF soft masks and palette images as indexed color spaces
+- Ordered fallback fonts via `Document::registerFallbackFont(...)`: every character the selected font lacks is taken from the first fallback font that has it, with one shared resolution for rendering, measurement, resource planning, subsetting and `/ToUnicode`
+- `cmap` format 12 for embedded TrueType fonts and their subsets, so code points beyond the BMP such as emoji can come from a fallback font
+- `Document::setUnsupportedTextBehavior(UnsupportedTextBehavior::Replace)` to render uncovered characters as U+FFFD or drop them instead of failing
+- Underline and strikethrough via `TextOptions` and `TextBlockOptions`, drawn as rules from the font metrics across the whole run
+- Character spacing via `TextOptions` and `TextBlockOptions`, included in measurement and line breaking
+- Vertical font metrics via `Document::fontMetrics(...)` with ascent, descent, line gap, cap height, x-height and underline/strikethrough values per em
+
+### Fixed
+
+- Empty text no longer makes `Document::output()` fail with a missing `/ToUnicode` mapping when no other text uses the same font
+- Glyph tables of fonts with a `cmap` format 4 subtable are built from the segments instead of probing all 65536 code points, which cuts a typical font registration from about 165 ms to below 1 ms
 
 ### Still Explicitly Not Included
 
 - General automatic page-break management beyond the current single-block flow helper, justification, shaping, kerning or rich-text layout
 - Transparency, gradients, CMYK, ICC profiles or general path styling
-- Broader Unicode support beyond the current embedded TrueType path
+- Unicode shaping, bidi, kerning or color emoji fonts beyond the current per-character fallback path
 - Arbitrary PDF editing, selective external page-range import, forms, signatures or standards layers
 
 ## [0.1.0-alpha1] - 2026-04-17

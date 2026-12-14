@@ -47,7 +47,7 @@ final class TrueTypeFontReader
         $hhea = $this->readHheaTable($data, $tables);
         $maxp = $this->readMaxpTable($data, $tables);
         $widths = $this->readAdvanceWidths($data, $tables, $hhea['numberOfHMetrics'], $maxp['numGlyphs']);
-        $cmap = $this->readCmapFormat4($data, $tables);
+        $cmap = $this->readCmap($data, $tables);
         $post = $this->readPostTable($data, $tables);
         $os2 = $this->readOs2Table($data, $tables);
 
@@ -57,7 +57,9 @@ final class TrueTypeFontReader
             $widths
         );
         $missingWidth = $widthsByGlyphId[0] ?? 0;
-        $glyphIdByCodePoint = $this->buildGlyphIdMap($data, $cmap);
+        $glyphIdByCodePoint = $cmap['format'] === 12
+            ? $this->buildGlyphIdMapFromGroups($data, $cmap['groupsOffset'], $cmap['numGroups'])
+            : $this->buildGlyphIdMapFromSegments($data, $cmap);
 
         $postScriptName = $this->readPostScriptName($data, $tables, pathinfo($path, PATHINFO_FILENAME));
         $flags = 32;
@@ -80,6 +82,19 @@ final class TrueTypeFontReader
             $this->scaleMetric($head['yMax'], $unitsPerEm),
         ];
         $stemV = max(80, (int) round(($os2['weightClass'] ?? 400) / 5));
+        $xHeight = isset($os2['xHeight']) ? $this->scaleMetric($os2['xHeight'], $unitsPerEm) : null;
+        $underlineThickness = ($post['underlineThickness'] ?? 0) > 0
+            ? $this->scaleMetric($post['underlineThickness'], $unitsPerEm)
+            : 50;
+        $underlinePosition = ($post['underlinePosition'] ?? 0) < 0
+            ? $this->scaleMetric($post['underlinePosition'], $unitsPerEm)
+            : -100;
+        $strikeoutThickness = ($os2['strikeoutSize'] ?? 0) > 0
+            ? $this->scaleMetric($os2['strikeoutSize'], $unitsPerEm)
+            : $underlineThickness;
+        $strikeoutPosition = ($os2['strikeoutPosition'] ?? 0) > 0
+            ? $this->scaleMetric($os2['strikeoutPosition'], $unitsPerEm)
+            : intdiv($xHeight ?? $capHeight, 2);
 
         return new TrueTypeFontAsset(
             key: hash('sha256', $data),
@@ -90,6 +105,12 @@ final class TrueTypeFontReader
             ascent: $ascent,
             descent: $descent,
             capHeight: $capHeight,
+            lineGap: $this->scaleMetric($os2['lineGap'] ?? $hhea['lineGap'], $unitsPerEm),
+            xHeight: $xHeight,
+            underlinePosition: $underlinePosition,
+            underlineThickness: $underlineThickness,
+            strikeoutPosition: $strikeoutPosition,
+            strikeoutThickness: $strikeoutThickness,
             italicAngle: $post['italicAngle'],
             flags: $flags,
             stemV: $stemV,
@@ -141,7 +162,7 @@ final class TrueTypeFontReader
     /**
      * @param array<string, array{offset:int, length:int}> $tables
      *
-     * @return array{ascent:int, descent:int, numberOfHMetrics:int}
+     * @return array{ascent:int, descent:int, lineGap:int, numberOfHMetrics:int}
      */
     private function readHheaTable(string $data, array $tables): array
     {
@@ -151,6 +172,7 @@ final class TrueTypeFontReader
         return [
             'ascent' => $this->readInt16($data, $offset + 4),
             'descent' => $this->readInt16($data, $offset + 6),
+            'lineGap' => $this->readInt16($data, $offset + 8),
             'numberOfHMetrics' => $this->readUInt16($data, $offset + 34),
         ];
     }
@@ -194,37 +216,44 @@ final class TrueTypeFontReader
     }
 
     /**
+     * Selects the Unicode cmap: format 12 (full Unicode) is preferred over format 4 (BMP only).
+     *
      * @param array<string, array{offset:int, length:int}> $tables
      *
-     * @return array{endCodes:list<int>, startCodes:list<int>, idDeltas:list<int>, idRangeOffsets:list<int>, idRangeOffsetsOffset:int}
+     * @return array{format:int, endCodes:list<int>, startCodes:list<int>, idDeltas:list<int>, idRangeOffsets:list<int>, idRangeOffsetsOffset:int, groupsOffset:int, numGroups:int}
      */
-    private function readCmapFormat4(string $data, array $tables): array
+    private function readCmap(string $data, array $tables): array
     {
         $table = $this->requiredTable($tables, 'cmap');
         $offset = $table['offset'];
         $numTables = $this->readUInt16($data, $offset + 2);
-        $selectedOffset = null;
+        $subtables = [];
 
         for ($index = 0; $index < $numTables; $index++) {
             $recordOffset = $offset + 4 + ($index * 8);
-            $platformId = $this->readUInt16($data, $recordOffset);
-            $encodingId = $this->readUInt16($data, $recordOffset + 2);
-            $subtableOffset = $offset + $this->readUInt32($data, $recordOffset + 4);
-            $format = $this->readUInt16($data, $subtableOffset);
-
-            if ($format !== 4) {
-                continue;
-            }
-
-            if ($platformId === 3 && $encodingId === 1) {
-                $selectedOffset = $subtableOffset;
-                break;
-            }
-
-            if ($platformId === 0 && $selectedOffset === null) {
-                $selectedOffset = $subtableOffset;
-            }
+            $subtables[] = [
+                'platformId' => $this->readUInt16($data, $recordOffset),
+                'encodingId' => $this->readUInt16($data, $recordOffset + 2),
+                'offset' => $offset + $this->readUInt32($data, $recordOffset + 4),
+            ];
         }
+
+        $fullUnicodeOffset = $this->findCmapSubtable($data, $subtables, 12);
+
+        if ($fullUnicodeOffset !== null) {
+            return [
+                'format' => 12,
+                'endCodes' => [],
+                'startCodes' => [],
+                'idDeltas' => [],
+                'idRangeOffsets' => [],
+                'idRangeOffsetsOffset' => 0,
+                'groupsOffset' => $fullUnicodeOffset + 16,
+                'numGroups' => $this->readUInt32($data, $fullUnicodeOffset + 12),
+            ];
+        }
+
+        $selectedOffset = $this->findCmapSubtable($data, $subtables, 4);
 
         if ($selectedOffset === null) {
             throw new UnsupportedFontException('The TrueType font does not expose a Unicode BMP cmap compatible with the current alpha text scope.');
@@ -248,18 +277,48 @@ final class TrueTypeFontReader
         }
 
         return [
+            'format' => 4,
             'endCodes' => $endCodes,
             'startCodes' => $startCodes,
             'idDeltas' => $idDeltas,
             'idRangeOffsets' => $idRangeOffsets,
             'idRangeOffsetsOffset' => $idRangeOffsetsOffset,
+            'groupsOffset' => 0,
+            'numGroups' => 0,
         ];
+    }
+
+    /**
+     * Prefers the Windows Unicode record of the requested format and falls back to the platform Unicode record.
+     *
+     * @param list<array{platformId:int, encodingId:int, offset:int}> $subtables
+     */
+    private function findCmapSubtable(string $data, array $subtables, int $format): ?int
+    {
+        $preferredEncodingId = $format === 12 ? 10 : 1;
+        $platformUnicodeOffset = null;
+
+        foreach ($subtables as $subtable) {
+            if ($this->readUInt16($data, $subtable['offset']) !== $format) {
+                continue;
+            }
+
+            if ($subtable['platformId'] === 3 && $subtable['encodingId'] === $preferredEncodingId) {
+                return $subtable['offset'];
+            }
+
+            if ($subtable['platformId'] === 0 && $platformUnicodeOffset === null) {
+                $platformUnicodeOffset = $subtable['offset'];
+            }
+        }
+
+        return $platformUnicodeOffset;
     }
 
     /**
      * @param array<string, array{offset:int, length:int}> $tables
      *
-     * @return array{italicAngle:float, isFixedPitch:bool}
+     * @return array{italicAngle:float, isFixedPitch:bool, underlinePosition?:int, underlineThickness?:int}
      */
     private function readPostTable(string $data, array $tables): array
     {
@@ -271,6 +330,8 @@ final class TrueTypeFontReader
 
         return [
             'italicAngle' => $this->readFixed32($data, $offset + 4),
+            'underlinePosition' => $this->readInt16($data, $offset + 8),
+            'underlineThickness' => $this->readInt16($data, $offset + 10),
             'isFixedPitch' => $this->readUInt32($data, $offset + 12) !== 0,
         ];
     }
@@ -278,7 +339,7 @@ final class TrueTypeFontReader
     /**
      * @param array<string, array{offset:int, length:int}> $tables
      *
-     * @return array{weightClass?:int, ascender?:int, descender?:int, capHeight?:int}
+     * @return array{weightClass?:int, strikeoutSize?:int, strikeoutPosition?:int, ascender?:int, descender?:int, lineGap?:int, xHeight?:int, capHeight?:int}
      */
     private function readOs2Table(string $data, array $tables): array
     {
@@ -292,11 +353,15 @@ final class TrueTypeFontReader
         $version = $this->readUInt16($data, $offset);
         $values = [
             'weightClass' => $this->readUInt16($data, $offset + 4),
+            'strikeoutSize' => $this->readUInt16($data, $offset + 26),
+            'strikeoutPosition' => $this->readUInt16($data, $offset + 28),
             'ascender' => $this->readInt16($data, $offset + 68),
             'descender' => $this->readInt16($data, $offset + 70),
+            'lineGap' => $this->readInt16($data, $offset + 72),
         ];
 
         if ($version >= 2 && $length >= 90) {
+            $values['xHeight'] = $this->readInt16($data, $offset + 86);
             $values['capHeight'] = $this->readInt16($data, $offset + 88);
         }
 
@@ -375,67 +440,95 @@ final class TrueTypeFontReader
     }
 
     /**
+     * Expands the segments in table order. A code point is decided by the first segment that contains it,
+     * exactly as a lookup for that code point would decide it, without probing all 65536 code points.
+     *
      * @param array{endCodes:list<int>, startCodes:list<int>, idDeltas:list<int>, idRangeOffsets:list<int>, idRangeOffsetsOffset:int} $cmap
      *
      * @return array<int, int>
      */
-    private function buildGlyphIdMap(string $data, array $cmap): array
+    private function buildGlyphIdMapFromSegments(string $data, array $cmap): array
+    {
+        $glyphIdByCodePoint = [];
+        $segmentCount = count($cmap['endCodes']);
+
+        for ($segmentIndex = 0; $segmentIndex < $segmentCount; $segmentIndex++) {
+            for ($codePoint = $cmap['startCodes'][$segmentIndex]; $codePoint <= $cmap['endCodes'][$segmentIndex]; $codePoint++) {
+                if (!isset($glyphIdByCodePoint[$codePoint])) {
+                    $glyphIdByCodePoint[$codePoint] = $this->segmentGlyphId($data, $codePoint, $cmap, $segmentIndex);
+                }
+            }
+        }
+
+        ksort($glyphIdByCodePoint);
+
+        return array_filter($glyphIdByCodePoint, static fn (int $glyphId): bool => $glyphId !== 0);
+    }
+
+    /**
+     * Expands the segmented coverage of a format 12 cmap, which also reaches code points beyond the BMP.
+     *
+     * @throws InvalidFontException
+     *
+     * @return array<int, int>
+     */
+    private function buildGlyphIdMapFromGroups(string $data, int $groupsOffset, int $numGroups): array
     {
         $glyphIdByCodePoint = [];
 
-        for ($codePoint = 0; $codePoint <= 0xFFFF; $codePoint++) {
-            $glyphId = $this->glyphIdForCodePoint($data, $codePoint, $cmap);
+        for ($index = 0; $index < $numGroups; $index++) {
+            $groupOffset = $groupsOffset + ($index * 12);
+            $startCodePoint = $this->readUInt32($data, $groupOffset);
+            $endCodePoint = $this->readUInt32($data, $groupOffset + 4);
+            $startGlyphId = $this->readUInt32($data, $groupOffset + 8);
 
-            if ($glyphId === 0) {
-                continue;
+            if ($endCodePoint < $startCodePoint || $endCodePoint > 0x10FFFF) {
+                throw new InvalidFontException(sprintf('Invalid character range U+%X..U+%X in the format 12 cmap.', $startCodePoint, $endCodePoint));
             }
 
-            $glyphIdByCodePoint[$codePoint] = $glyphId;
+            for ($codePoint = $startCodePoint; $codePoint <= $endCodePoint; $codePoint++) {
+                $glyphId = $startGlyphId + ($codePoint - $startCodePoint);
+
+                if ($glyphId === 0) {
+                    continue;
+                }
+
+                $glyphIdByCodePoint[$codePoint] = $glyphId;
+            }
         }
 
         return $glyphIdByCodePoint;
     }
 
     /**
+     * Glyph id of a code point inside the given segment, or 0 when the segment has no glyph for it.
+     *
      * @param array{endCodes:list<int>, startCodes:list<int>, idDeltas:list<int>, idRangeOffsets:list<int>, idRangeOffsetsOffset:int} $cmap
      */
-    private function glyphIdForCodePoint(string $data, int $codePoint, array $cmap): int
+    private function segmentGlyphId(string $data, int $codePoint, array $cmap, int $segmentIndex): int
     {
-        $segmentCount = count($cmap['endCodes']);
+        $idRangeOffset = $cmap['idRangeOffsets'][$segmentIndex];
 
-        for ($segmentIndex = 0; $segmentIndex < $segmentCount; $segmentIndex++) {
-            $endCode = $cmap['endCodes'][$segmentIndex];
-            $startCode = $cmap['startCodes'][$segmentIndex];
-
-            if ($codePoint < $startCode || $codePoint > $endCode) {
-                continue;
-            }
-
-            $idRangeOffset = $cmap['idRangeOffsets'][$segmentIndex];
-
-            if ($idRangeOffset === 0) {
-                return ($codePoint + $cmap['idDeltas'][$segmentIndex]) & 0xFFFF;
-            }
-
-            $glyphIndexAddress = $cmap['idRangeOffsetsOffset']
-                + ($segmentIndex * 2)
-                + $idRangeOffset
-                + (($codePoint - $startCode) * 2);
-
-            if ($glyphIndexAddress + 2 > strlen($data)) {
-                return 0;
-            }
-
-            $glyphId = $this->readUInt16($data, $glyphIndexAddress);
-
-            if ($glyphId === 0) {
-                return 0;
-            }
-
-            return ($glyphId + $cmap['idDeltas'][$segmentIndex]) & 0xFFFF;
+        if ($idRangeOffset === 0) {
+            return ($codePoint + $cmap['idDeltas'][$segmentIndex]) & 0xFFFF;
         }
 
-        return 0;
+        $glyphIndexAddress = $cmap['idRangeOffsetsOffset']
+            + ($segmentIndex * 2)
+            + $idRangeOffset
+            + (($codePoint - $cmap['startCodes'][$segmentIndex]) * 2);
+
+        if ($glyphIndexAddress + 2 > strlen($data)) {
+            return 0;
+        }
+
+        $glyphId = $this->readUInt16($data, $glyphIndexAddress);
+
+        if ($glyphId === 0) {
+            return 0;
+        }
+
+        return ($glyphId + $cmap['idDeltas'][$segmentIndex]) & 0xFFFF;
     }
 
     /**

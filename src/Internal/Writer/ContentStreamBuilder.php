@@ -62,6 +62,11 @@ final class ContentStreamBuilder
         $this->lines[] = sprintf('%s w', PdfNumber::format($width));
     }
 
+    public function setCharacterSpacing(float $spacing): void
+    {
+        $this->lines[] = sprintf('%s Tc', PdfNumber::format($spacing));
+    }
+
     public function moveTextPosition(float $x, float $y): void
     {
         $this->lines[] = sprintf('%s %s Td', PdfNumber::format($x), PdfNumber::format($y));

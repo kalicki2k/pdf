@@ -10,7 +10,10 @@ This document describes the current release scope without roadmap promises.
 - Explicit page insertion, same-document page duplication, same-library document import/append/extract, external PDF append, page reordering and safe single-page deletion through typed helpers
 - Fixed-position text via `Page::drawText()`
 - Embedded TrueType fonts via `Document::registerFont()` and `TextOptions::withFont()`
-- UTF-8 text input for embedded TrueType fonts via simple Unicode codepoint-to-glyph mapping
+- UTF-8 text input for embedded TrueType fonts via simple Unicode codepoint-to-glyph mapping, including code points beyond the BMP
+- Ordered fallback fonts via `Document::registerFallbackFont()`; every character the selected font lacks is taken from the first fallback font that has it
+- Underline, strikethrough and character spacing via `TextOptions` and `TextBlockOptions`
+- Vertical font metrics via `Document::fontMetrics()`
 - Text width measurement via `Document::measureTextWidth()`
 - Automatic `/ToUnicode` CMaps for the current supported Helvetica and embedded-TrueType text paths
 - Automatic glyph-usage-based subsetting for embedded TrueType fonts
@@ -50,7 +53,7 @@ This document describes the current release scope without roadmap promises.
 - Deferred page-number placeholders, `Page X of Y`, automatic renumbering or numbering variants
 - Arbitrary annotation types, notes, attachments, JavaScript actions or a general interactive-PDF framework
 - Table spans, images in cells, rich-text cells or general multi-region structured-content layout
-- OpenType CFF, TTC, Unicode shaping, kerning, fallback fonts or richer text layout
+- OpenType CFF, TTC, color emoji fonts, Unicode shaping, kerning or richer text layout
 - Transparency, gradients, CMYK, ICC profiles, clipping, transforms or general path APIs
 - JPEG CMYK and animated PNG; PNG color management chunks (`gAMA`, `iCCP`, `sRGB`) are ignored
 - Arbitrary PDF editing, page-range import, merge, split or broad external PDF manipulation
@@ -65,11 +68,15 @@ This document describes the current release scope without roadmap promises.
 - Non-finite coordinates are rejected.
 - Width, height, stroke width, font size and page size dimensions must be positive finite numbers.
 - RGB channels must be between 0 and 255.
-- Built-in Helvetica text stays limited to the current WinAnsi-compatible alpha text scope.
-- Embedded TrueType text accepts UTF-8 input only when the font exposes direct glyph mappings for the requested code points.
+- Built-in Helvetica covers WinAnsi; any other character is resolved through the fallback fonts.
+- Embedded TrueType text accepts UTF-8 input only when the selected font or one of the fallback fonts exposes direct glyph mappings for the requested code points.
 - Embedded TrueType fonts are subset automatically from the actual glyph usage of the current document; built-in Helvetica is unchanged.
-- Text measurement uses the same current font-dependent text scope as rendering.
-- Generated `/ToUnicode` mappings use the same actual encoded font-code path as rendering; unsupported text still fails instead of being normalized.
+- Text measurement resolves characters to the same fonts as rendering and adds character spacing between characters only.
+- Character spacing must be a finite number of PDF points.
+- Generated `/ToUnicode` mappings use the same actual encoded font-code path as rendering.
+- A character that neither the selected font nor any fallback font covers raises `UnsupportedTextException`; `Document::setUnsupportedTextBehavior(UnsupportedTextBehavior::Replace)` renders it as U+FFFD from the first fallback font that has it or drops it when none does.
+- Empty text draws nothing and registers no font resource.
+- Same-library import and append carry the fallback fonts of the source over so imported pages keep rendering.
 - Text-block width and line height must be positive finite numbers.
 - Text-block padding values must be non-negative finite numbers.
 - Text blocks wrap on spaces, tabs and explicit newlines with deterministic token splitting for overlong words.

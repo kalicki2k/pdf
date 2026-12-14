@@ -29,7 +29,16 @@ final class FontMetricsResolver
 
         return $this->resolved[$font->key()] = new FontMetrics(
             $embeddedFont->widthsByGlyphId,
-            $embeddedFont->missingWidth
+            $embeddedFont->missingWidth,
+            $embeddedFont->ascent,
+            $embeddedFont->descent,
+            $embeddedFont->lineGap,
+            $embeddedFont->capHeight,
+            $embeddedFont->xHeight,
+            $embeddedFont->underlinePosition,
+            $embeddedFont->underlineThickness,
+            $embeddedFont->strikeoutPosition,
+            $embeddedFont->strikeoutThickness
         );
     }
 }

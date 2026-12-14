@@ -4,17 +4,26 @@ declare(strict_types=1);
 
 namespace Kalle\Pdf\Internal\Text;
 
+/**
+ * Text that is encoded for exactly one font.
+ */
 final readonly class EncodedText
 {
     /**
      * @param list<int> $codePoints
      */
     public function __construct(
+        private FontReference $font,
         private string $bytes,
         private array $codePoints,
         private int $codeUnitByteLength = 1,
         private bool $hexEncoded = false
     ) {}
+
+    public function font(): FontReference
+    {
+        return $this->font;
+    }
 
     public function bytes(): string
     {

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kalle\Pdf;
 
+use Kalle\Pdf\Exception\ValidationException;
+
 /**
  * Options for wrapped text-block layout.
  */
@@ -16,8 +18,15 @@ final readonly class TextBlockOptions
         private TextAlignment $alignment = TextAlignment::Left,
         private ?Color $color = null,
         private ?Padding $padding = null,
-        private ?RectangleStyle $boxStyle = null
-    ) {}
+        private ?RectangleStyle $boxStyle = null,
+        private float $characterSpacing = 0.0,
+        private bool $underline = false,
+        private bool $strikethrough = false
+    ) {
+        if (!is_finite($characterSpacing)) {
+            throw new ValidationException('Character spacing must be a finite number in PDF points.');
+        }
+    }
 
     public function font(): ?Font
     {
@@ -52,5 +61,20 @@ final readonly class TextBlockOptions
     public function boxStyle(): ?RectangleStyle
     {
         return $this->boxStyle;
+    }
+
+    public function characterSpacing(): float
+    {
+        return $this->characterSpacing;
+    }
+
+    public function underline(): bool
+    {
+        return $this->underline;
+    }
+
+    public function strikethrough(): bool
+    {
+        return $this->strikethrough;
     }
 }

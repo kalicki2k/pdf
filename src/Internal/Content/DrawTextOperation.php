@@ -14,7 +14,10 @@ final readonly class DrawTextOperation implements PageOperation
         private float $x,
         private float $y,
         private float $fontSize,
-        private ?Color $color
+        private ?Color $color,
+        private bool $underline = false,
+        private bool $strikethrough = false,
+        private float $characterSpacing = 0.0
     ) {}
 
     public function textRun(): TextRun
@@ -40,5 +43,20 @@ final readonly class DrawTextOperation implements PageOperation
     public function color(): ?Color
     {
         return $this->color;
+    }
+
+    public function underline(): bool
+    {
+        return $this->underline;
+    }
+
+    public function strikethrough(): bool
+    {
+        return $this->strikethrough;
+    }
+
+    public function characterSpacing(): float
+    {
+        return $this->characterSpacing;
     }
 }

@@ -4,15 +4,23 @@ declare(strict_types=1);
 
 namespace Kalle\Pdf\Internal\Font;
 
+use Kalle\Pdf\UnsupportedTextBehavior;
 use LogicException;
 
+/**
+ * Immutable document-level font snapshot: the available assets plus the ordered fallback fonts
+ * and the behaviour for characters that no font covers.
+ */
 final readonly class FontAssetCollection
 {
     /**
      * @param array<string, TrueTypeFontAsset> $fonts
+     * @param list<FontAssetReference> $fallbackFonts
      */
     public function __construct(
-        private array $fonts
+        private array $fonts,
+        private array $fallbackFonts = [],
+        private UnsupportedTextBehavior $unsupportedTextBehavior = UnsupportedTextBehavior::Fail
     ) {}
 
     public static function empty(): self
@@ -37,5 +45,18 @@ final readonly class FontAssetCollection
     public function fonts(): array
     {
         return array_values($this->fonts);
+    }
+
+    /**
+     * @return list<FontAssetReference>
+     */
+    public function fallbackFonts(): array
+    {
+        return $this->fallbackFonts;
+    }
+
+    public function unsupportedTextBehavior(): UnsupportedTextBehavior
+    {
+        return $this->unsupportedTextBehavior;
     }
 }

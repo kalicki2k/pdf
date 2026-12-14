@@ -94,6 +94,12 @@ final class TrueTypeSubsetBuilder
             ascent: $font->ascent,
             descent: $font->descent,
             capHeight: $font->capHeight,
+            lineGap: $font->lineGap,
+            xHeight: $font->xHeight,
+            underlinePosition: $font->underlinePosition,
+            underlineThickness: $font->underlineThickness,
+            strikeoutPosition: $font->strikeoutPosition,
+            strikeoutThickness: $font->strikeoutThickness,
             italicAngle: $font->italicAngle,
             flags: $font->flags,
             stemV: $font->stemV,
@@ -302,18 +308,55 @@ final class TrueTypeSubsetBuilder
     }
 
     /**
+     * Code points beyond the BMP can only be described by a format 12 subtable, which is added when needed.
+     *
      * @param array<int, int> $subsetGlyphIdByCodePoint
      */
     private function buildCmapTable(array $subsetGlyphIdByCodePoint): string
     {
         ksort($subsetGlyphIdByCodePoint);
-        $segments = [];
+        $bmpGlyphIdByCodePoint = [];
 
         foreach ($subsetGlyphIdByCodePoint as $codePoint => $subsetGlyphId) {
-            if ($codePoint > 0xFFFF) {
-                throw new UnsupportedFontException('The current embedded font subset path only supports Unicode BMP code points.');
+            if ($codePoint <= 0xFFFF) {
+                $bmpGlyphIdByCodePoint[$codePoint] = $subsetGlyphId;
             }
+        }
 
+        $format4Subtable = $this->buildCmapFormat4Subtable($bmpGlyphIdByCodePoint);
+
+        if (count($bmpGlyphIdByCodePoint) === count($subsetGlyphIdByCodePoint)) {
+            return $this->packUInt16(0)
+                . $this->packUInt16(1)
+                . $this->packCmapEncodingRecord(3, 1, 12)
+                . $format4Subtable;
+        }
+
+        $format4Offset = 20;
+
+        return $this->packUInt16(0)
+            . $this->packUInt16(2)
+            . $this->packCmapEncodingRecord(3, 1, $format4Offset)
+            . $this->packCmapEncodingRecord(3, 10, $format4Offset + strlen($format4Subtable))
+            . $format4Subtable
+            . $this->buildCmapFormat12Subtable($subsetGlyphIdByCodePoint);
+    }
+
+    private function packCmapEncodingRecord(int $platformId, int $encodingId, int $offset): string
+    {
+        return $this->packUInt16($platformId)
+            . $this->packUInt16($encodingId)
+            . $this->packUInt32($offset);
+    }
+
+    /**
+     * @param array<int, int> $bmpGlyphIdByCodePoint
+     */
+    private function buildCmapFormat4Subtable(array $bmpGlyphIdByCodePoint): string
+    {
+        $segments = [];
+
+        foreach ($bmpGlyphIdByCodePoint as $codePoint => $subsetGlyphId) {
             $segments[] = [
                 'startCode' => $codePoint,
                 'endCode' => $codePoint,
@@ -380,14 +423,57 @@ final class TrueTypeSubsetBuilder
         $subtable .= $idRangeOffsets;
         $subtable .= $glyphIdArray;
 
-        $table = $this->packUInt16(0);
-        $table .= $this->packUInt16(1);
-        $table .= $this->packUInt16(3);
-        $table .= $this->packUInt16(1);
-        $table .= $this->packUInt32(12);
-        $table .= $subtable;
+        return $subtable;
+    }
 
-        return $table;
+    /**
+     * Consecutive code points with consecutive glyph ids are merged into shared groups.
+     *
+     * @param array<int, int> $glyphIdByCodePoint
+     */
+    private function buildCmapFormat12Subtable(array $glyphIdByCodePoint): string
+    {
+        $groups = '';
+        $groupCount = 0;
+        $groupStart = null;
+        $groupEnd = 0;
+        $groupStartGlyphId = 0;
+
+        foreach ($glyphIdByCodePoint as $codePoint => $glyphId) {
+            if ($groupStart !== null
+                && $codePoint === $groupEnd + 1
+                && $glyphId === $groupStartGlyphId + ($codePoint - $groupStart)
+            ) {
+                $groupEnd = $codePoint;
+
+                continue;
+            }
+
+            if ($groupStart !== null) {
+                $groups .= $this->packUInt32($groupStart)
+                    . $this->packUInt32($groupEnd)
+                    . $this->packUInt32($groupStartGlyphId);
+                ++$groupCount;
+            }
+
+            $groupStart = $codePoint;
+            $groupEnd = $codePoint;
+            $groupStartGlyphId = $glyphId;
+        }
+
+        if ($groupStart !== null) {
+            $groups .= $this->packUInt32($groupStart)
+                . $this->packUInt32($groupEnd)
+                . $this->packUInt32($groupStartGlyphId);
+            ++$groupCount;
+        }
+
+        return $this->packUInt16(12)
+            . $this->packUInt16(0)
+            . $this->packUInt32(16 + strlen($groups))
+            . $this->packUInt32(0)
+            . $this->packUInt32($groupCount)
+            . $groups;
     }
 
     /**

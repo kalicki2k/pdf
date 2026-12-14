@@ -99,7 +99,8 @@ final readonly class TableLayouter
             $cellOptions->font()?->reference() ?? FontReference::helvetica(),
             $cellOptions->fontSize(),
             $lineHeight,
-            $cellOptions->alignment()
+            $cellOptions->alignment(),
+            $cellOptions->characterSpacing()
         );
     }
 }

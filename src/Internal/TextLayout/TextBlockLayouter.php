@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kalle\Pdf\Internal\TextLayout;
 
+use Kalle\Pdf\Exception\UnsupportedTextException;
 use Kalle\Pdf\Internal\Text\FontReference;
 use Kalle\Pdf\Internal\Text\TextMeasurer;
 use Kalle\Pdf\Internal\Text\TextRun;
@@ -15,13 +16,17 @@ final class TextBlockLayouter
         private readonly TextMeasurer $textMeasurer
     ) {}
 
+    /**
+     * @throws UnsupportedTextException
+     */
     public function layout(
         string $text,
         float $width,
         FontReference $font,
         float $fontSize,
         float $lineHeight,
-        TextAlignment $alignment
+        TextAlignment $alignment,
+        float $characterSpacing = 0.0
     ): TextBlockLayout {
         if ($text === '') {
             return new TextBlockLayout([], $lineHeight);
@@ -31,7 +36,7 @@ final class TextBlockLayouter
         $normalizedText = str_replace(["\r\n", "\r"], "\n", $text);
 
         foreach (explode("\n", $normalizedText) as $paragraph) {
-            array_push($lines, ...$this->wrapParagraph($paragraph, $width, $font, $fontSize));
+            array_push($lines, ...$this->wrapParagraph($paragraph, $width, $font, $fontSize, $characterSpacing));
         }
 
         $alignedLines = array_map(
@@ -49,7 +54,7 @@ final class TextBlockLayouter
     /**
      * @return list<TextBlockLine>
      */
-    private function wrapParagraph(string $paragraph, float $width, FontReference $font, float $fontSize): array
+    private function wrapParagraph(string $paragraph, float $width, FontReference $font, float $fontSize, float $characterSpacing): array
     {
         if (trim($paragraph, " \t") === '') {
             return [new TextBlockLine('', 0.0, 0.0)];
@@ -61,31 +66,36 @@ final class TextBlockLayouter
             return [new TextBlockLine('', 0.0, 0.0)];
         }
 
-        $spaceWidth = $this->measure(' ', $font, $fontSize);
+        $spaceWidth = $this->measure(' ', $font, $fontSize, $characterSpacing);
         $lines = [];
         $currentText = '';
         $currentWidth = 0.0;
 
         foreach ($tokens as $token) {
-            $tokenWidth = $this->measure($token, $font, $fontSize);
-
-            if ($currentText !== '' && ($currentWidth + $spaceWidth + $tokenWidth) <= $width) {
-                $currentText .= ' ' . $token;
-                $currentWidth = round($currentWidth + $spaceWidth + $tokenWidth, 4);
-
-                continue;
-            }
+            $tokenWidth = $this->measure($token, $font, $fontSize, $characterSpacing);
 
             if ($currentText !== '') {
+                $candidateText = $currentText . ' ' . $token;
+                $candidateWidth = $characterSpacing === 0.0
+                    ? $currentWidth + $spaceWidth + $tokenWidth
+                    : $this->measure($candidateText, $font, $fontSize, $characterSpacing);
+
+                if ($candidateWidth <= $width) {
+                    $currentText = $candidateText;
+                    $currentWidth = round($candidateWidth, 4);
+
+                    continue;
+                }
+
                 $lines[] = new TextBlockLine($currentText, $currentWidth, 0.0);
                 $currentText = '';
                 $currentWidth = 0.0;
             }
 
-            $segments = $this->splitOverlongToken($token, $width, $font, $fontSize);
+            $segments = $this->splitOverlongToken($token, $width, $font, $fontSize, $characterSpacing);
 
             foreach ($segments as $index => $segment) {
-                $segmentWidth = $this->measure($segment, $font, $fontSize);
+                $segmentWidth = $this->measure($segment, $font, $fontSize, $characterSpacing);
 
                 if ($index < count($segments) - 1) {
                     $lines[] = new TextBlockLine($segment, $segmentWidth, 0.0);
@@ -108,9 +118,9 @@ final class TextBlockLayouter
     /**
      * @return list<string>
      */
-    private function splitOverlongToken(string $token, float $width, FontReference $font, float $fontSize): array
+    private function splitOverlongToken(string $token, float $width, FontReference $font, float $fontSize, float $characterSpacing): array
     {
-        if ($this->measure($token, $font, $fontSize) <= $width) {
+        if ($this->measure($token, $font, $fontSize, $characterSpacing) <= $width) {
             return [$token];
         }
 
@@ -125,7 +135,7 @@ final class TextBlockLayouter
         $currentWidth = 0.0;
 
         foreach ($characters as $character) {
-            $characterWidth = $this->measure($character, $font, $fontSize);
+            $characterWidth = $this->measure($character, $font, $fontSize, $characterSpacing);
 
             if ($current === '' && $characterWidth > $width) {
                 $segments[] = $character;
@@ -133,10 +143,21 @@ final class TextBlockLayouter
                 continue;
             }
 
-            if ($current !== '' && ($currentWidth + $characterWidth) > $width) {
-                $segments[] = $current;
-                $current = $character;
-                $currentWidth = $characterWidth;
+            if ($current !== '') {
+                $candidateWidth = $characterSpacing === 0.0
+                    ? $currentWidth + $characterWidth
+                    : $this->measure($current . $character, $font, $fontSize, $characterSpacing);
+
+                if ($candidateWidth > $width) {
+                    $segments[] = $current;
+                    $current = $character;
+                    $currentWidth = $characterWidth;
+
+                    continue;
+                }
+
+                $current .= $character;
+                $currentWidth = round($candidateWidth, 4);
 
                 continue;
             }
@@ -152,9 +173,9 @@ final class TextBlockLayouter
         return $segments;
     }
 
-    private function measure(string $text, FontReference $font, float $fontSize): float
+    private function measure(string $text, FontReference $font, float $fontSize, float $characterSpacing): float
     {
-        return $this->textMeasurer->measure(new TextRun($text, $font), $fontSize);
+        return $this->textMeasurer->measure(new TextRun($text, $font), $fontSize, $characterSpacing);
     }
 
     private function lineOffset(TextBlockLine $line, float $width, TextAlignment $alignment): float

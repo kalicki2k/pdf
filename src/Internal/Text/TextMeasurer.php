@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kalle\Pdf\Internal\Text;
 
+use Kalle\Pdf\Exception\UnsupportedTextException;
 use Kalle\Pdf\Internal\Font\FontAssetCollection;
 
 final class TextMeasurer
@@ -19,16 +20,44 @@ final class TextMeasurer
         $this->fontMetricsResolver = new FontMetricsResolver($fontAssets);
     }
 
-    public function measure(TextRun $textRun, float $fontSize): float
+    /**
+     * @throws UnsupportedTextException
+     */
+    public function measure(TextRun $textRun, float $fontSize, float $characterSpacing = 0.0): float
     {
-        $encodedText = $this->textEncoder->encodeBytes($textRun);
-        $metrics = $this->fontMetricsResolver->resolve($textRun->font());
-        $width = 0;
+        return $this->measureSegments($this->textEncoder->encodeBytes($textRun), $fontSize, $characterSpacing);
+    }
 
-        foreach ($encodedText->codeUnits() as $codeUnit) {
-            $width += $metrics->widthForCode($codeUnit);
+    /**
+     * Character spacing is added between characters only, so the width never includes spacing after the last one.
+     *
+     * @param list<EncodedText> $segments
+     */
+    public function measureSegments(array $segments, float $fontSize, float $characterSpacing = 0.0): float
+    {
+        $width = 0;
+        $characterCount = 0;
+
+        foreach ($segments as $segment) {
+            $metrics = $this->fontMetricsResolver->resolve($segment->font());
+
+            foreach ($segment->codeUnits() as $codeUnit) {
+                $width += $metrics->widthForCode($codeUnit);
+                ++$characterCount;
+            }
         }
 
-        return round(($width / 1000) * $fontSize, 4);
+        $widthInPoints = ($width / 1000) * $fontSize;
+
+        if ($characterCount > 1 && $characterSpacing !== 0.0) {
+            $widthInPoints += $characterSpacing * ($characterCount - 1);
+        }
+
+        return round($widthInPoints, 4);
+    }
+
+    public function fontMetrics(FontReference $font): FontMetrics
+    {
+        return $this->fontMetricsResolver->resolve($font);
     }
 }

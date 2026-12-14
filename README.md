@@ -16,8 +16,11 @@ Supported today:
 - insert-aware visible TOC page generation before a chosen reference page
 - fixed-position text with built-in Helvetica
 - embedded TrueType fonts registered through `Document::registerFont(...)`
-- UTF-8 text input for embedded TrueType fonts through simple Unicode codepoint-to-glyph mapping
-- text width measurement for the current alpha text scope
+- UTF-8 text input for embedded TrueType fonts through simple Unicode codepoint-to-glyph mapping, including code points beyond the BMP through `cmap` format 12
+- ordered fallback fonts registered through `Document::registerFallbackFont(...)`; every character the selected font lacks is taken from the first fallback font that has it
+- text width measurement including fallback fonts and character spacing
+- underline, strikethrough and character spacing through `TextOptions` and `TextBlockOptions`
+- vertical font metrics (ascent, descent, line gap and more) through `Document::fontMetrics(...)`
 - automatic `/ToUnicode` CMaps for the current supported text scope
 - automatic glyph-usage-based subsetting for embedded TrueType fonts
 - fixed-width text blocks with deterministic wrapping and left, center or right alignment
@@ -44,7 +47,7 @@ Explicitly out of scope today:
 - HTML or CSS rendering
 - general automatic page-break management beyond the current narrow block-flow helpers, justification or vertical alignment
 - rich text spans, paragraph styles or a general layout engine
-- Unicode shaping, kerning, fallback fonts or richer text measurement
+- Unicode shaping, kerning, color emoji fonts or richer text measurement
 - transparency for drawing operations (PNG alpha is supported through soft masks), gradients, CMYK, ICC profiles, clipping, transforms or a general path API
 - arbitrary PDF editing, selective page-range import, merge/split suites or broad external PDF manipulation
 - bulk or range page deletion or selective cross-document page import
@@ -90,9 +93,13 @@ $document
     ->setKeywords('pdf,alpha,example');
 
 $embeddedFont = $document->registerFont('/path/to/YourFont.ttf');
+$document->registerFallbackFont('/path/to/NotoSans-Regular.ttf');
 $embeddedWidth = $document->measureTextWidth('Łódź / Žluť', 12.0, TextOptions::withFont($embeddedFont));
 
 $firstPage = $document->addPage();
+// "Виктор" comes from the fallback font; the underline spans both fonts.
+$firstPage->drawText('Kunde Виктор', 50, 820, 12, TextOptions::withUnderline()->andStrikethrough());
+$firstPage->drawText('Buchstabenabstand', 50, 800, 12, TextOptions::withCharacterSpacing(0.2));
 $firstPage->drawText('Hello World', 50, 780, 12, TextOptions::withColor(Color::rgb(220, 20, 60)));
 $firstPage->drawText(
     'Łódź / Žluť',
@@ -147,6 +154,9 @@ Coordinates and sizes use PDF points. Negative `x` and `y` coordinates are allow
 - `Document::removePage(Page $page): self`
 - `Document::insertOutlineTableOfContentsBefore(Page $referencePage, TableOfContentsPagePlan $plan, ?TableOfContentsOptions $options = null): TableOfContentsInsertionResult`
 - `Document::registerFont(string $path): Font`
+- `Document::registerFallbackFont(string $path): Font`
+- `Document::setUnsupportedTextBehavior(UnsupportedTextBehavior $behavior): self`
+- `Document::fontMetrics(?Font $font = null): FontMetrics`
 - `Document::measureTextWidth(string $text, float $fontSize, ?TextOptions $options = null): float`
 - `Document::flowTextBlock(string $text, Page $startPage, TextFlowPlan $plan, ?TextBlockOptions $options = null): TextFlowResult`
 - `Document::flowTable(Table $table, Page $startPage, TableFlowPlan $plan, ?TableOptions $options = null): TableFlowResult`
@@ -260,16 +270,19 @@ Current limitations:
 
 | Font path | Supported today | Unsupported today |
 | --- | --- | --- |
-| Built-in | Helvetica via default `drawText(...)`, current WinAnsi input scope | additional built-in base fonts |
-| Embedded | TrueType `.ttf`, deterministic resource reuse, automatic glyph-usage-based subsetting, UTF-8 input through simple Unicode codepoint-to-glyph mapping | OpenType CFF, TTC, shaping, bidi, font fallback |
+| Built-in | Helvetica via default `drawText(...)`, WinAnsi input scope, characters outside it through fallback fonts | additional built-in base fonts |
+| Embedded | TrueType `.ttf`, deterministic resource reuse, automatic glyph-usage-based subsetting, UTF-8 input through Unicode codepoint-to-glyph mapping (`cmap` format 4 and 12) | OpenType CFF, TTC, color emoji fonts, shaping, bidi |
 
 Current embedded-font text scope:
 
-- built-in Helvetica remains WinAnsi-only
-- embedded TrueType fonts accept UTF-8 input when the font exposes direct glyph mappings for the requested code points
+- built-in Helvetica covers WinAnsi; any other character is taken from the fallback fonts
+- embedded TrueType fonts accept UTF-8 input when the font or a fallback font exposes direct glyph mappings for the requested code points
+- `Document::registerFallbackFont(string $path)` appends a font to the document's ordered fallback chain; every uncovered character is taken from the first chain font that has it, for rendering, measurement, `/ToUnicode` and subsetting alike
+- a character that no font covers raises `Kalle\Pdf\Exception\UnsupportedTextException`; `Document::setUnsupportedTextBehavior(UnsupportedTextBehavior::Replace)` renders it as U+FFFD from the first chain font that has it or drops it when none does
+- same-library import and append carry the source fallback chain over so imported pages keep rendering
 - embedded TrueType fonts are written as subsetted `Type0 + CIDFontType2 + Identity-H` fonts based on actual glyph usage in the document
-- unsupported characters raise `Kalle\Pdf\Exception\UnsupportedTextException`
-- no shaping, kerning, fallback fonts, bidi/RTL layout or complex-script text engine
+- empty text draws nothing and needs no font
+- no shaping, kerning, bidi/RTL layout or complex-script text engine
 - generated PDFs emit `/ToUnicode` CMaps automatically for built-in Helvetica and embedded TrueType fonts within their current supported scopes
 
 ## Text Measurement Scope
@@ -279,15 +292,29 @@ Supported today:
 - `Document::measureTextWidth(...)`
 - built-in Helvetica on the current WinAnsi path
 - registered embedded TrueType fonts on the same current UTF-8/codepoint-mapping path used by rendering
+- fallback fonts: a character is measured with the same font that renders it
+- character spacing through `TextOptions::withCharacterSpacing(...)`; it is added between characters and never after the last one
 - automatic `/ToUnicode` CMaps for copy/search/extraction fidelity within those same scopes
 
 Not supported today:
 
 - kerning-aware measurement
 - shaping-aware measurement
-- fallback-font measurement
 
 Measurement is deterministic and returns widths in PDF points.
+
+## Text Decoration And Font Metrics
+
+Supported today:
+
+- underline through `TextOptions::withUnderline()` and `TextOptions::andUnderline()`
+- strikethrough through `TextOptions::withStrikethrough()` and `TextOptions::andStrikethrough()`
+- character spacing in PDF points through `TextOptions::withCharacterSpacing(...)`, `TextOptions::andCharacterSpacing(...)` and the `Tc` operator; negative values are allowed
+- the same controls on `TextBlockOptions`, so text blocks, table cells, page numbering and TOC entries use them for wrapping and rendering
+- decorations are filled rules in the text color that span the whole run, including characters from fallback fonts
+- `Document::fontMetrics(?Font $font = null): FontMetrics` exposes ascent, descent, line gap, cap height, x-height and the underline and strikethrough position and thickness per em; multiply by the font size in points
+
+Positions come from the font tables (`post`, `OS/2`); values a font does not declare are synthesized the way font engines do it.
 
 ## Color And Fill Scope
 
@@ -581,7 +608,8 @@ At a high level:
 - template application failures surface through the same existing page-operation exceptions
 - missing or unreadable fonts raise `Kalle\Pdf\Exception\InvalidFontException`
 - unsupported font formats raise `Kalle\Pdf\Exception\UnsupportedFontException`
-- unsupported text for the current alpha font/text scope raises `Kalle\Pdf\Exception\UnsupportedTextException`
+- characters that neither the selected font nor any fallback font covers raise `Kalle\Pdf\Exception\UnsupportedTextException` unless `UnsupportedTextBehavior::Replace` is set
+- non-finite character spacing raises `Kalle\Pdf\Exception\ValidationException`
 - invalid text-block widths or line heights raise `Kalle\Pdf\Exception\ValidationException`
 - missing or unreadable images raise `Kalle\Pdf\Exception\InvalidImageException`
 - unsupported image formats and animated PNGs raise `Kalle\Pdf\Exception\UnsupportedImageException`

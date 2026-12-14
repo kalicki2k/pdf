@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kalle\Pdf\Internal\Writer;
 
+use Kalle\Pdf\Exception\UnsupportedTextException;
 use Kalle\Pdf\Internal\Content\DrawImageOperation;
 use Kalle\Pdf\Internal\Content\DrawImportedPdfPageOperation;
 use Kalle\Pdf\Internal\Content\DrawLineOperation;
@@ -11,15 +12,21 @@ use Kalle\Pdf\Internal\Content\DrawRectOperation;
 use Kalle\Pdf\Internal\Content\DrawTextOperation;
 use Kalle\Pdf\Internal\Content\PageOperation;
 use Kalle\Pdf\Internal\Document\PageDefinition;
+use Kalle\Pdf\Internal\Text\EncodedText;
 use Kalle\Pdf\Internal\Text\TextEncoder;
+use Kalle\Pdf\Internal\Text\TextMeasurer;
 use LogicException;
 
 final class PageContentRenderer
 {
     public function __construct(
-        private readonly TextEncoder $textEncoder = new TextEncoder()
+        private readonly TextEncoder $textEncoder = new TextEncoder(),
+        private readonly ?TextMeasurer $textMeasurer = null
     ) {}
 
+    /**
+     * @throws UnsupportedTextException
+     */
     public function render(PageDefinition $page, ResourceRegistry $resources): string
     {
         $builder = new ContentStreamBuilder();
@@ -31,6 +38,9 @@ final class PageContentRenderer
         return $builder->build();
     }
 
+    /**
+     * @throws UnsupportedTextException
+     */
     private function renderOperation(
         PageOperation $operation,
         ContentStreamBuilder $builder,
@@ -81,28 +91,99 @@ final class PageContentRenderer
         throw new LogicException(sprintf('Unsupported page operation during content rendering: %s', $operation::class));
     }
 
+    /**
+     * Segments in other fonts continue at the current text position, so only the font changes mid-line.
+     * Empty text draws nothing and needs no font resource.
+     *
+     * @throws UnsupportedTextException
+     */
     private function renderText(
         DrawTextOperation $operation,
         ContentStreamBuilder $builder,
         ResourceRegistry $resources
     ): void {
-        if ($operation->color() !== null) {
+        $segments = $this->textEncoder->encodeBytes($operation->textRun());
+
+        if ($segments === []) {
+            return;
+        }
+
+        $hasCharacterSpacing = $operation->characterSpacing() !== 0.0;
+        $savesGraphicsState = $operation->color() !== null || $hasCharacterSpacing;
+
+        if ($savesGraphicsState) {
             $builder->saveGraphicsState();
+        }
+
+        if ($operation->color() !== null) {
             $builder->setNonStrokingColor($operation->color());
         }
 
-        $encodedText = $this->textEncoder->encodeBytes($operation->textRun());
-        $builder->beginText();
-        $builder->setFont(
-            $resources->fontResourceName($operation->textRun()->font()),
-            $operation->fontSize()
-        );
-        $builder->moveTextPosition($operation->x(), $operation->y());
-        $builder->showEncodedText($encodedText);
-        $builder->endText();
+        if ($hasCharacterSpacing) {
+            $builder->setCharacterSpacing($operation->characterSpacing());
+        }
 
-        if ($operation->color() !== null) {
+        $builder->beginText();
+        $builder->setFont($resources->fontResourceName($segments[0]->font()), $operation->fontSize());
+        $builder->moveTextPosition($operation->x(), $operation->y());
+        $currentFontKey = $segments[0]->font()->key();
+
+        foreach ($segments as $segment) {
+            if ($segment->font()->key() !== $currentFontKey) {
+                $builder->setFont($resources->fontResourceName($segment->font()), $operation->fontSize());
+                $currentFontKey = $segment->font()->key();
+            }
+
+            $builder->showEncodedText($segment);
+        }
+
+        $builder->endText();
+        $this->renderTextDecoration($operation, $segments, $builder);
+
+        if ($savesGraphicsState) {
             $builder->restoreGraphicsState();
+        }
+    }
+
+    /**
+     * Decorations are filled rules that span the whole run, positioned from the metrics of the selected font.
+     *
+     * @param list<EncodedText> $segments
+     */
+    private function renderTextDecoration(
+        DrawTextOperation $operation,
+        array $segments,
+        ContentStreamBuilder $builder
+    ): void {
+        if (!$operation->underline() && !$operation->strikethrough()) {
+            return;
+        }
+
+        $textMeasurer = $this->textMeasurer ?? new TextMeasurer();
+        $metrics = $textMeasurer->fontMetrics($operation->textRun()->font());
+        $scale = $operation->fontSize() / 1000;
+        $width = $textMeasurer->measureSegments($segments, $operation->fontSize(), $operation->characterSpacing());
+
+        if ($operation->underline()) {
+            $builder->appendRectangle(
+                $operation->x(),
+                $operation->y() + ($metrics->underlinePosition() * $scale),
+                $width,
+                $metrics->underlineThickness() * $scale
+            );
+            $builder->fill();
+        }
+
+        if ($operation->strikethrough()) {
+            $thickness = $metrics->strikeoutThickness() * $scale;
+
+            $builder->appendRectangle(
+                $operation->x(),
+                $operation->y() + ($metrics->strikeoutPosition() * $scale) - ($thickness / 2),
+                $width,
+                $thickness
+            );
+            $builder->fill();
         }
     }
 

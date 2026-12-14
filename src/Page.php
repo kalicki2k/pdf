@@ -63,9 +63,9 @@ final class Page
     /**
      * Draw text with the built-in Helvetica base font.
      *
-     * The text position and font size are expressed in PDF points. Embedded TrueType
-     * fonts and RGB text color can be selected through {@see TextOptions}. The current
-     * alpha text scope is limited to WinAnsi-compatible text.
+     * The text position and font size are expressed in PDF points. Embedded TrueType fonts, RGB text color,
+     * character spacing, underline and strikethrough can be selected through {@see TextOptions}. Characters
+     * that the selected font does not cover are taken from the fallback fonts registered on the document.
      *
      * @throws ValidationException
      * @throws UnsupportedTextException
@@ -91,7 +91,10 @@ final class Page
             $x,
             $y,
             $fontSize,
-            $options?->color()
+            $options?->color(),
+            $options?->underline() ?? false,
+            $options?->strikethrough() ?? false,
+            $options?->characterSpacing() ?? 0.0
         );
 
         return $this;
@@ -548,23 +551,31 @@ final class Page
         }
     }
 
-    private static function textOptionsFor(?Font $font, ?Color $color): ?TextOptions
+    private static function textOptionsFor(TextBlockOptions $options): TextOptions
     {
-        if ($font === null && $color === null) {
-            return null;
+        $textOptions = TextOptions::defaults();
+
+        if ($options->font() !== null) {
+            $textOptions = $textOptions->andFont($options->font());
         }
 
-        $options = TextOptions::defaults();
-
-        if ($font !== null) {
-            $options = $options->andFont($font);
+        if ($options->color() !== null) {
+            $textOptions = $textOptions->andColor($options->color());
         }
 
-        if ($color !== null) {
-            $options = $options->andColor($color);
+        if ($options->characterSpacing() !== 0.0) {
+            $textOptions = $textOptions->andCharacterSpacing($options->characterSpacing());
         }
 
-        return $options;
+        if ($options->underline()) {
+            $textOptions = $textOptions->andUnderline();
+        }
+
+        if ($options->strikethrough()) {
+            $textOptions = $textOptions->andStrikethrough();
+        }
+
+        return $textOptions;
     }
 
     private function resolveTextBlockOptions(?TextBlockOptions $options): TextBlockOptions
@@ -585,7 +596,10 @@ final class Page
             alignment: $options->alignment(),
             color: $options->color(),
             padding: $options->padding() ?? Padding::zero(),
-            boxStyle: $options->boxStyle()
+            boxStyle: $options->boxStyle(),
+            characterSpacing: $options->characterSpacing(),
+            underline: $options->underline(),
+            strikethrough: $options->strikethrough()
         );
     }
 
@@ -608,7 +622,8 @@ final class Page
             $font?->reference() ?? FontReference::helvetica(),
             $options->fontSize(),
             $options->lineHeight() ?? round($options->fontSize() * 1.2, 4),
-            $options->alignment()
+            $options->alignment(),
+            $options->characterSpacing()
         );
     }
 
@@ -689,7 +704,7 @@ final class Page
             );
         }
 
-        $textOptions = self::textOptionsFor($options->font(), $options->color());
+        $textOptions = self::textOptionsFor($options);
         $baselineY = round($rowTop - $options->fontSize() - $padding->top(), 4);
 
         foreach ($cell->textLayout()->lines() as $index => $line) {
@@ -841,7 +856,7 @@ final class Page
             );
         }
 
-        $textOptions = self::textOptionsFor($options->font(), $options->color());
+        $textOptions = self::textOptionsFor($options);
 
         foreach ($lines as $index => $line) {
             if ($line->text() === '') {
