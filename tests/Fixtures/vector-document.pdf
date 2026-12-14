@@ -1,0 +1,104 @@
+%PDF-1.4
+% kalle/pdf
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 2 /Kids [ 3 0 R 5 0 R ] >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 7 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 101 >>
+stream
+BT
+/F1 12 Tf
+50 780 Td
+(Vector demo) Tj
+ET
+q
+1.5 w
+50 770 m
+180 770 l
+S
+Q
+q
+2 w
+50 700 120 40 re
+S
+Q
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 72 >>
+stream
+q
+3 w
+30 450 m
+240 450 l
+S
+Q
+BT
+/F1 16 Tf
+40 420 Td
+(Second page) Tj
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /ToUnicode 8 0 R >>
+endobj
+8 0 obj
+<< /Length 489 >>
+stream
+/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+/CMapName /Adobe-Identity-UCS def
+/CMapType 2 def
+1 begincodespacerange
+<20> <74>
+endcodespacerange
+14 beginbfchar
+<20> <0020>
+<53> <0053>
+<56> <0056>
+<61> <0061>
+<63> <0063>
+<64> <0064>
+<65> <0065>
+<67> <0067>
+<6D> <006D>
+<6E> <006E>
+<6F> <006F>
+<70> <0070>
+<72> <0072>
+<74> <0074>
+endbfchar
+endcmap
+CMapName currentdict /CMap defineresource pop
+end
+end
+endstream
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000021 00000 n 
+0000000070 00000 n 
+0000000135 00000 n 
+0000000267 00000 n 
+0000000418 00000 n 
+0000000544 00000 n 
+0000000665 00000 n 
+0000000779 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+1318
+%%EOF

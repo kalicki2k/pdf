@@ -1,0 +1,128 @@
+# Alpha Scope
+
+This document describes the current release scope without roadmap promises.
+
+## Supported Today
+
+- PHP 8.3+
+- Documents with one or more pages
+- Explicit `PageSize` values with A4 as the default
+- Explicit page insertion, same-document page duplication, same-library document import/append/extract, external PDF append, page reordering and safe single-page deletion through typed helpers
+- Fixed-position text via `Page::drawText()`
+- Embedded TrueType fonts via `Document::registerFont()` and `TextOptions::withFont()`
+- UTF-8 text input for embedded TrueType fonts via simple Unicode codepoint-to-glyph mapping
+- Text width measurement via `Document::measureTextWidth()`
+- Automatic `/ToUnicode` CMaps for the current supported Helvetica and embedded-TrueType text paths
+- Automatic glyph-usage-based subsetting for embedded TrueType fonts
+- Fixed-width wrapped text blocks via `Page::drawTextBlock()` with left, center and right alignment
+- Height-bounded text-block fragments via `Page::drawTextBlockFragment()` and manual continuation via `Page::continueTextBlockFragment()`
+- Document-level text flow via `Document::flowTextBlock()` with one start region and one repeated continuation region
+- Static default page templates via `PageTemplate` and `Document::setDefaultPageTemplate()`
+- Eager document-level page numbering via `Document::numberPages()`
+- Clickable external URL links plus internal page, page-position and anchor links via `Page::addLink()`
+- Reusable page-bound anchors via `Page::addAnchor()`
+- Nested document outlines/bookmarks via `Document::addOutline()`
+- Visible table-of-contents rendering from the current outline tree via `Document::drawOutlineTableOfContents()` and `continueOutlineTableOfContents()`, including optional dotted leaders for internal page-number rows
+- Insert-aware visible table-of-contents page insertion before a chosen reference page via `Document::insertOutlineTableOfContentsBefore()`
+- Structured table rendering via `Page::drawTable()` plus manual table fragments via `Page::drawTableFragment()` and `Page::continueTableFragment()`
+- Document-level table flow via `Document::flowTable()` with one start region and one repeated continuation region
+- Document-level mixed-content flow via `Document::flowContent()` with text blocks, images, tables and spacers
+- RGB text color via `TextOptions` and `TextBlockOptions`
+- Text-block padding, optional background and optional border
+- Stroked lines and rectangles via `Page::drawLine()` and `Page::drawRect()`
+- Rectangle fill with stroke-only, fill-only and stroke+fill paint modes
+- Images via `Page::drawImage()` for:
+  - JPEG: 8-bit grayscale, 8-bit RGB
+  - PNG: non-animated, non-interlaced, 8-bit grayscale, 8-bit RGB
+- Basic PDF `/Info` metadata:
+  - `Title`
+  - `Author`
+  - `Subject`
+  - `Keywords`
+- Domain-specific exceptions for invalid input, unsupported images, invalid document state and write failures
+
+## Unsupported Today
+
+- HTML or CSS rendering
+- General automatic page-break management, arbitrary flowing across pages, justification, vertical alignment or rich-text spans
+- Multi-region flow plans, headers/footers or a general document layout engine
+- Dynamic page numbering, total-page placeholders, deferred templating or page-template variants
+- Deferred page-number placeholders, `Page X of Y`, automatic renumbering or numbering variants
+- Arbitrary annotation types, notes, attachments, JavaScript actions or a general interactive-PDF framework
+- Table spans, images in cells, rich-text cells or general multi-region structured-content layout
+- OpenType CFF, TTC, Unicode shaping, kerning, fallback fonts or richer text layout
+- Transparency, gradients, CMYK, ICC profiles, clipping, transforms or general path APIs
+- JPEG CMYK and PNG transparency, palette, interlacing or animation
+- Arbitrary PDF editing, page-range import, merge, split or broad external PDF manipulation
+- Bulk/range page deletion or selective cross-document page cloning/import
+- Forms, signatures, encryption, PDF/A or PDF/UA
+- XMP metadata, creator or producer fields, or timestamps
+
+## Validation Boundaries
+
+- Coordinates are accepted as raw PDF user-space coordinates in points.
+- Negative coordinates are allowed.
+- Non-finite coordinates are rejected.
+- Width, height, stroke width, font size and page size dimensions must be positive finite numbers.
+- RGB channels must be between 0 and 255.
+- Built-in Helvetica text stays limited to the current WinAnsi-compatible alpha text scope.
+- Embedded TrueType text accepts UTF-8 input only when the font exposes direct glyph mappings for the requested code points.
+- Embedded TrueType fonts are subset automatically from the actual glyph usage of the current document; built-in Helvetica is unchanged.
+- Text measurement uses the same current font-dependent text scope as rendering.
+- Generated `/ToUnicode` mappings use the same actual encoded font-code path as rendering; unsupported text still fails instead of being normalized.
+- Text-block width and line height must be positive finite numbers.
+- Text-block padding values must be non-negative finite numbers.
+- Text blocks wrap on spaces, tabs and explicit newlines with deterministic token splitting for overlong words.
+- Text-block box styling does not change the meaning of the content width.
+- Text-block fragment height is interpreted as outer height, including padding when present.
+- Document-level text flow reuses the fragment path and auto-created continuation pages reuse the start page size.
+- Default page templates are applied eagerly only to pages created after the template is set.
+- Page numbering is eager, applies only to pages that already exist and is not automatically updated later.
+- Inserted pages are bound to the document immediately, default to the reference page size when no explicit size is provided and receive the current default page template.
+- Duplicated pages are new same-document pages inserted immediately after the source page, copy the source page size plus existing page-local content and link regions and do not re-apply the current default page template.
+- Page duplication does not auto-clone public anchor handles, document outlines or visible TOCs beyond whatever rendered page content already existed on the source page.
+- Appended pages are new target-document pages created from another in-memory `kalle/pdf` document, import page-local content and links, remap internal page/page+y/anchor targets within the appended page set and do not import source document outlines.
+- `Document::importDocument()` adds typed selective same-library import with `DocumentPageSelection::all()/between()/pages(...)` plus `DocumentImportPlacement::end()/before()/after(...)`.
+- `Document::extractPages()` creates a fresh in-memory target document and reuses the same same-library selective-import rules for selected pages.
+- Same-library selective import rejects repeated explicit source pages and rejects imported page-local internal links whose targets fall outside the selected import set.
+- Extracted documents start without copied document-level metadata or copied default page templates in this milestone, and extraction fails clearly when the selection matches no source pages.
+- `Document::appendPdf()` remains the convenience wrapper for importing every page from one existing PDF file path at the end of the current document.
+- `Document::importPdf()` adds typed selective external-PDF import with `PdfPageSelection::all()/between()/pages(...)` plus `PdfImportPlacement::end()/before()/after(...)`.
+- `Document::merge()` sequences typed same-library document sources and typed external PDF sources through the existing append/import helpers in caller order.
+- External PDF import currently supports non-encrypted classic xref-table PDFs with a standard page tree, `/MediaBox` extraction and page visual preservation through isolated imported-page resources.
+- External PDF import does not currently import source annotations, outlines, forms, JavaScript or named destinations.
+- Imported external pages do not re-apply the current default page template and remain normal target pages for later drawing, reordering and deletion.
+- Imported external PDFs fail clearly on invalid paths, malformed files, encrypted inputs and unsupported structures such as xref streams or incremental-update chains.
+- `Document::merge()` is fail-fast, does not roll back earlier successful sources when a later source fails and still keeps same-library page-range selection outside the merge-source model in this milestone.
+- Page reordering changes the current document order used for output and navigation resolution, but it does not auto-update already rendered page numbers or visible TOC page-number labels.
+- Page deletion removes one page from the current document state and write-time snapshot; surviving pages keep identity and content unchanged.
+- Removed pages stop belonging to the document for later structure APIs; deleting the last remaining page is allowed, but `output()` still rejects an empty document.
+- Page deletion fails clearly if any surviving link or outline target would still reference the removed page or anchors on it.
+- Detached pages are also rejected by later page-level navigation mutations that require live page targets, such as `Page::addLink()` and `Page::addAnchor()`.
+- Link rectangles must use finite coordinates and positive finite sizes.
+- Anchor positions must be finite PDF-point coordinates.
+- Internal link targets, anchor targets and outline page targets must belong to the same document.
+- Outlines are eager, may be nested and are resolved against the current page order during output.
+- Internal page destinations currently support page-top and page+y targets only.
+- Visible TOCs are eager page mutations that flatten the current outline tree into clickable rows with optional internal page numbers.
+- Visible TOCs require explicit caller-provided pages and regions, support manual continuation and fail clearly when no entry fits in an empty region.
+- Insert-aware visible TOCs dry-run the current outline tree plus assumed inserted TOC page counts until pagination stabilizes, then insert and render eagerly once.
+- Selected-range numbering uses 1-based page positions and eager current-of-total totals refer to the selected page set.
+- Table layout is eager and uses deterministic fixed, flex and mixed fixed+flex column widths plus wrapped text cells.
+- Fixed column widths are allocated before flex columns; if fixed widths exhaust the available table width, rendering fails clearly instead of clamping widths.
+- Table fragments keep whole rows atomic, repeat the optional single header row on continuation fragments and fail clearly when the next row cannot fit into an empty fragment region.
+- Document-level table flow reuses the fragment path, auto-creates continuation pages with the start page size and fails clearly when the continuation region cannot fit the repeated header plus one body row.
+- Mixed-content flow reuses the existing text fragment path, the existing table fragment path, the existing image drawing path and explicit spacer blocks while consuming blocks vertically from the current top edge.
+- Mixed-content image blocks are atomic, reuse `Page::drawImage()`, preserve aspect ratio, default to fit-to-region-width and can apply an optional max render height plus horizontal alignment.
+- Font files must exist, be readable and match the currently supported TrueType `.ttf` subset.
+- Image files must exist, be readable and match the currently supported format subset.
+
+## Likely Future Directions
+
+These are reasonable next areas, not release promises:
+
+- richer path and graphics-state support
+- broader image support
+- broader font coverage and Unicode work
+- richer paragraph layout and pagination
+- additional metadata fields and later XMP

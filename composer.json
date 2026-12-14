@@ -1,0 +1,61 @@
+{
+  "name": "kalle/pdf",
+  "description": "Alpha PDF generation library for PHP with deterministic output, text, vector drawing, and basic image support.",
+  "type": "library",
+  "license": "MIT",
+  "keywords": [
+    "pdf",
+    "pdf-generation",
+    "document",
+    "graphics",
+    "image"
+  ],
+  "authors": [
+    {
+      "name": "kalle/pdf contributors"
+    }
+  ],
+  "require": {
+    "php": "^8.3"
+  },
+  "require-dev": {
+    "friendsofphp/php-cs-fixer": "^3.80",
+    "phpstan/phpstan": "^2.1",
+    "phpunit/phpunit": "^11.5"
+  },
+  "autoload": {
+    "psr-4": {
+      "Kalle\\Pdf\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "Kalle\\Pdf\\Tests\\": "tests/"
+    }
+  },
+  "scripts": {
+    "test": "phpunit --configuration=phpunit.xml.dist --colors=always",
+    "test:unit": "phpunit --configuration phpunit.xml.dist --testsuite unit",
+    "test:integration": "phpunit --configuration phpunit.xml.dist --testsuite integration",
+    "stan": "phpstan analyse --configuration=phpstan.neon",
+    "cs-check": "php-cs-fixer fix --config=.php-cs-fixer.dist.php --dry-run --diff",
+    "cs-fix": "php-cs-fixer fix --config=.php-cs-fixer.dist.php --diff --verbose",
+    "qa": [
+      "@test",
+      "@stan",
+      "@cs-check"
+    ]
+  },
+  "scripts-descriptions": {
+    "test": "Run the full test suite.",
+    "test:unit": "Run unit tests only.",
+    "test:integration": "Run integration tests only.",
+    "stan": "Run static analysis with PHPStan.",
+    "cs-check": "Check coding standards with PHP CS Fixer.",
+    "cs-fix": "Automatically fix coding standards with PHP CS Fixer.",
+    "qa": "Run the full QA suite."
+  },
+  "config": {
+    "sort-packages": true
+  }
+}

@@ -1,0 +1,640 @@
+# kalle/pdf
+
+`kalle/pdf` is an alpha PDF generation library for PHP 8.3+.
+
+The current goal is narrow on purpose: generate valid, deterministic PDFs from a small public API without dragging public consumers through legacy-style abstractions or an HTML rendering layer.
+
+## Alpha Status
+
+This is an early alpha.
+
+Supported today:
+
+- documents with one or more pages
+- explicit `PageSize` values with A4 as the default
+- page insertion, same-document page duplication, same-library document import/append/extract, external PDF append, reordering and safe single-page deletion through typed helpers
+- insert-aware visible TOC page generation before a chosen reference page
+- fixed-position text with built-in Helvetica
+- embedded TrueType fonts registered through `Document::registerFont(...)`
+- UTF-8 text input for embedded TrueType fonts through simple Unicode codepoint-to-glyph mapping
+- text width measurement for the current alpha text scope
+- automatic `/ToUnicode` CMaps for the current supported text scope
+- automatic glyph-usage-based subsetting for embedded TrueType fonts
+- fixed-width text blocks with deterministic wrapping and left, center or right alignment
+- height-bounded text-block fragments with typed continuation objects for manual multi-page flow
+- document-level auto-flow for one text block across auto-created continuation pages
+- document-level mixed-content flow for ordered sequences of text blocks, images, tables and spacers
+- static default page templates applied to newly created pages
+- eager document-level page numbering across existing pages
+- clickable external links plus internal page and anchor links via page-level link regions
+- nested document outlines/bookmarks to pages, page positions, anchors and URLs
+- visible table-of-contents rendering from the current outline tree into explicit pages/regions
+- insert-aware visible table-of-contents rendering before an existing reference page
+- structured table rendering, including manual fragments and document-level auto-flow for one table
+- RGB text color
+- RGB stroke color for lines and rectangles
+- rectangle fill with stroke-only, fill-only and stroke+fill modes
+- JPEG images
+- a narrow PNG subset
+- basic PDF `/Info` metadata
+- deterministic output where reasonable for tests
+
+Explicitly out of scope today:
+
+- HTML or CSS rendering
+- general automatic page-break management beyond the current narrow block-flow helpers, justification or vertical alignment
+- rich text spans, paragraph styles or a general layout engine
+- Unicode shaping, kerning, fallback fonts or richer text measurement
+- transparency, gradients, CMYK, ICC profiles, clipping, transforms or a general path API
+- arbitrary PDF editing, selective page-range import, merge/split suites or broad external PDF manipulation
+- bulk or range page deletion or selective cross-document page import
+- forms, signatures, encryption, PDF/A or PDF/UA
+- XMP metadata, creator or producer fields, or timestamps
+
+## Installation
+
+For local development or evaluation from a checkout:
+
+```bash
+composer install
+```
+
+For package consumers once an alpha tag is published:
+
+```bash
+composer require kalle/pdf
+```
+
+## Minimal Usage
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Kalle\Pdf\Color;
+use Kalle\Pdf\Document;
+use Kalle\Pdf\LineStyle;
+use Kalle\Pdf\Padding;
+use Kalle\Pdf\PageSize;
+use Kalle\Pdf\RectangleStyle;
+use Kalle\Pdf\TextAlignment;
+use Kalle\Pdf\TextBlockOptions;
+use Kalle\Pdf\TextOptions;
+
+$document = new Document();
+$document
+    ->setTitle('Hello World Example')
+    ->setAuthor('kalle/pdf')
+    ->setSubject('Alpha API example')
+    ->setKeywords('pdf,alpha,example');
+
+$embeddedFont = $document->registerFont('/path/to/YourFont.ttf');
+$embeddedWidth = $document->measureTextWidth('Łódź / Žluť', 12.0, TextOptions::withFont($embeddedFont));
+
+$firstPage = $document->addPage();
+$firstPage->drawText('Hello World', 50, 780, 12, TextOptions::withColor(Color::rgb(220, 20, 60)));
+$firstPage->drawText(
+    'Łódź / Žluť',
+    50,
+    760,
+    12,
+    TextOptions::withFont($embeddedFont)->andColor(Color::rgb(0, 90, 200))
+);
+$firstPage->drawTextBlock(
+    'A wrapped text block rendered inside a fixed width.',
+    50,
+    740,
+    180,
+    new TextBlockOptions(
+        alignment: TextAlignment::Center,
+        color: Color::rgb(0, 120, 0),
+        padding: Padding::uniform(10.0),
+        boxStyle: RectangleStyle::fill(Color::rgb(235, 245, 255))
+    )
+);
+$firstPage->drawLine(50, 770, 180, 770, 1.5, LineStyle::withColor(Color::rgb(0, 128, 255)));
+$firstPage->drawRect(50, 700, 120, 40, 2.0, RectangleStyle::strokeAndFill(
+    Color::rgb(255, 250, 200),
+    Color::rgb(220, 20, 60)
+));
+$firstPage->drawImage(__DIR__ . '/assets/sample.jpg', 50, 600, 120, 60);
+
+$secondPage = $document->addPage(new PageSize(300.0, 500.0));
+$secondPage->drawText('Custom page size', 40, 460, 14);
+$secondPage->drawImage(__DIR__ . '/assets/sample.png', 40, 320, 160, 80);
+
+$bytes = $document->output();
+$document->save(__DIR__ . '/hello_world.pdf');
+```
+
+Coordinates and sizes use PDF points. Negative `x` and `y` coordinates are allowed because drawing outside the visible page area can be a valid PDF operation.
+
+## Public API Snapshot
+
+- `Document::addPage(?PageSize $size = null): Page`
+- `Document::insertPageBefore(Page $referencePage, ?PageSize $size = null): Page`
+- `Document::insertPageAfter(Page $referencePage, ?PageSize $size = null): Page`
+- `Document::duplicatePageAfter(Page $sourcePage): Page`
+- `Document::appendDocument(Document $source): DocumentAppendResult`
+- `Document::importDocument(Document $source, DocumentPageSelection $selection, ?DocumentImportPlacement $placement = null): DocumentAppendResult`
+- `Document::extractPages(DocumentPageSelection $selection): Document`
+- `Document::appendPdf(string $path): PdfAppendResult`
+- `Document::importPdf(string $path, PdfPageSelection $selection, ?PdfImportPlacement $placement = null): PdfAppendResult`
+- `Document::merge(MergeSource ...$sources): MergeResult`
+- `Document::movePageBefore(Page $page, Page $referencePage): self`
+- `Document::movePageAfter(Page $page, Page $referencePage): self`
+- `Document::removePage(Page $page): self`
+- `Document::insertOutlineTableOfContentsBefore(Page $referencePage, TableOfContentsPagePlan $plan, ?TableOfContentsOptions $options = null): TableOfContentsInsertionResult`
+- `Document::registerFont(string $path): Font`
+- `Document::measureTextWidth(string $text, float $fontSize, ?TextOptions $options = null): float`
+- `Document::flowTextBlock(string $text, Page $startPage, TextFlowPlan $plan, ?TextBlockOptions $options = null): TextFlowResult`
+- `Document::flowTable(Table $table, Page $startPage, TableFlowPlan $plan, ?TableOptions $options = null): TableFlowResult`
+- `Document::flowContent(ContentSequence $content, Page $startPage, ContentFlowPlan $plan): ContentFlowResult`
+- `Document::setDefaultPageTemplate(PageTemplate $template): self`
+- `Document::numberPages(PageNumberRegion $region, ?PageNumberOptions $options = null): PageNumberResult`
+- `Document::addOutline(OutlineItem ...$items): self`
+- `Document::output(): string`
+- `Document::save(string $path): void`
+- `Document::setTitle(string $title): self`
+- `Document::setAuthor(string $author): self`
+- `Document::setSubject(string $subject): self`
+- `Document::setKeywords(string $keywords): self`
+- `Page::drawText(string $text, float $x, float $y, float $fontSize = 12.0, ?TextOptions $options = null): self`
+- `Page::drawTextBlock(string $text, float $x, float $y, float $width, ?TextBlockOptions $options = null): TextBlockResult`
+- `Page::drawTextBlockFragment(string $text, float $x, float $y, float $width, float $maxHeight, ?TextBlockOptions $options = null): TextBlockFragmentResult`
+- `Page::continueTextBlockFragment(TextBlockContinuation $continuation, float $x, float $y, float $maxHeight): TextBlockFragmentResult`
+- `Page::drawTable(Table $table, float $x, float $y, float $width, ?TableOptions $options = null): TableResult`
+- `Page::drawTableFragment(Table $table, float $x, float $y, float $width, float $maxHeight, ?TableOptions $options = null): TableFragmentResult`
+- `Page::continueTableFragment(TableContinuation $continuation, float $x, float $y, float $maxHeight): TableFragmentResult`
+- `Page::drawLine(float $x1, float $y1, float $x2, float $y2, float $strokeWidth = 1.0, ?LineStyle $style = null): self`
+- `Page::drawRect(float $x, float $y, float $width, float $height, float $strokeWidth = 1.0, ?RectangleStyle $style = null): self`
+- `Page::drawImage(string $path, float $x, float $y, float $width, float $height): self`
+- `Page::addLink(LinkRect $rect, LinkTarget $target): self`
+
+## External PDF Import Scope
+
+## Same-Library Document Import Scope
+
+Supported today:
+
+- `Document::appendDocument(Document $source): DocumentAppendResult`
+- `Document::importDocument(Document $source, DocumentPageSelection $selection, ?DocumentImportPlacement $placement = null): DocumentAppendResult`
+- `Document::extractPages(DocumentPageSelection $selection): Document`
+- `DocumentPageSelection::all()`, `DocumentPageSelection::between(...)` and `DocumentPageSelection::pages(...)` with explicit 1-based source-page numbers
+- `DocumentImportPlacement::end()`, `DocumentImportPlacement::before(...)` and `DocumentImportPlacement::after(...)`
+- full-document append via `appendDocument(...)` or selective page import via `importDocument(...)`
+- extraction into a fresh in-memory `Document` via `extractPages(...)`
+- same-library imported pages preserving page size, content operations and page-local links
+- target-document asset rebinding for embedded fonts and images
+- imported pages remaining normal target pages for later drawing, reordering and deletion
+
+Important semantics:
+
+- source documents remain unchanged
+- internal page/page+y/anchor link targets are remapped only when their targets are also part of the selected import set
+- URL links are preserved unchanged
+- imports fail clearly when an imported page-local internal link would target a source page or anchor outside the selected set
+- `extractPages(...)` creates a fresh document with empty document-level metadata and without copying the source default page template
+- source document-level outlines are not imported in this milestone
+
+Current limitations:
+
+- no self-import
+- no empty extracted document when the selection matches no pages; that case fails clearly
+- no source outline import
+- no repeated source pages in one explicit selection
+- no automatic TOC or page-number regeneration after import
+
+## External PDF Import Scope
+
+Supported today:
+
+- `Document::appendPdf(string $path): PdfAppendResult`
+- `Document::importPdf(string $path, PdfPageSelection $selection, ?PdfImportPlacement $placement = null): PdfAppendResult`
+- `PdfPageSelection::all()`, `PdfPageSelection::between(...)` and `PdfPageSelection::pages(...)` with explicit 1-based source-page numbers
+- `PdfImportPlacement::end()`, `PdfImportPlacement::before(...)` and `PdfImportPlacement::after(...)`
+- appending all pages by default, or importing selected pages in the requested order
+- importing selected pages at the document end by default or before/after a live target page
+- non-encrypted classic xref-table PDFs with a standard page tree
+- page size preservation from the source `/MediaBox`
+- source page visuals preserved as opaque imported-page layers
+- imported pages remaining normal target pages for later drawing, reordering and deletion
+- repeated pages in an explicit page list are imported deterministically each time they are requested
+
+Current limitations:
+
+- file-path input only
+- no encrypted PDFs
+- no xref-stream/object-stream support
+- no import of source annotations, outlines, forms, JavaScript or named destinations
+- no low-level editing of imported source objects through the public API
+
+## Merge Helper Scope
+
+Supported today:
+
+- `Document::merge(MergeSource ...$sources): MergeResult`
+- `MergeSource::document(Document $source)` for full same-library document append
+- `MergeSource::pdf(string $path, ?PdfPageSelection $selection = null)` for external PDF append/import
+- appending multiple sources in the exact caller-provided order
+- reusing the existing `appendDocument(...)` and `importPdf(...)` paths internally
+- merged pages remaining normal target pages for later drawing, reordering and deletion
+
+Important semantics:
+
+- merge is intentionally a thin orchestrator over the existing source-specific append/import helpers
+- same-library source documents remain unchanged
+- external PDF imports keep the current opaque imported-page model and current unsupported scope
+- merge is fail-fast and does not roll back sources already appended before a later source fails
+- eager visible content such as already rendered TOCs or page numbers is not regenerated automatically after merge
+
+Current limitations:
+
+- no same-library page-range merge source yet; selective same-library import stays separate via `importDocument(...)`
+- no remote/URL PDF input
+- no full merge/split suite
+- no automatic TOC or page-number regeneration
+
+## Font Support Matrix
+
+| Font path | Supported today | Unsupported today |
+| --- | --- | --- |
+| Built-in | Helvetica via default `drawText(...)`, current WinAnsi input scope | additional built-in base fonts |
+| Embedded | TrueType `.ttf`, deterministic resource reuse, automatic glyph-usage-based subsetting, UTF-8 input through simple Unicode codepoint-to-glyph mapping | OpenType CFF, TTC, shaping, bidi, font fallback |
+
+Current embedded-font text scope:
+
+- built-in Helvetica remains WinAnsi-only
+- embedded TrueType fonts accept UTF-8 input when the font exposes direct glyph mappings for the requested code points
+- embedded TrueType fonts are written as subsetted `Type0 + CIDFontType2 + Identity-H` fonts based on actual glyph usage in the document
+- unsupported characters raise `Kalle\Pdf\Exception\UnsupportedTextException`
+- no shaping, kerning, fallback fonts, bidi/RTL layout or complex-script text engine
+- generated PDFs emit `/ToUnicode` CMaps automatically for built-in Helvetica and embedded TrueType fonts within their current supported scopes
+
+## Text Measurement Scope
+
+Supported today:
+
+- `Document::measureTextWidth(...)`
+- built-in Helvetica on the current WinAnsi path
+- registered embedded TrueType fonts on the same current UTF-8/codepoint-mapping path used by rendering
+- automatic `/ToUnicode` CMaps for copy/search/extraction fidelity within those same scopes
+
+Not supported today:
+
+- kerning-aware measurement
+- shaping-aware measurement
+- fallback-font measurement
+
+Measurement is deterministic and returns widths in PDF points.
+
+## Color And Fill Scope
+
+Supported today:
+
+- `Color::rgb(int $r, int $g, int $b)`
+- `TextOptions::withColor(...)` and `TextOptions::andColor(...)`
+- text-block color via `TextBlockOptions`
+- line stroke color via `LineStyle`
+- rectangle stroke color, fill color and stroke+fill via `RectangleStyle`
+
+PDF output currently uses device RGB operators:
+
+- `rg` for non-stroking color
+- `RG` for stroking color
+- `f` for fill-only rectangles
+- `B` for stroke+fill rectangles
+
+Not supported today:
+
+- transparency or alpha
+- gradients or patterns
+- grayscale convenience APIs
+- CMYK or ICC-based color spaces
+- arbitrary path paint rules beyond stroked lines and rectangles
+
+## Text Block Scope
+
+Supported today:
+
+- `Page::drawTextBlock(...)`
+- `Page::drawTextBlockFragment(...)`
+- `Page::continueTextBlockFragment(...)`
+- `Document::flowTextBlock(...)` with one start page, one first region and one repeated continuation region
+- built-in Helvetica and registered embedded TrueType fonts
+- left, center and right alignment
+- deterministic wrapping inside a fixed width
+- padding around the content area via `Padding`
+- optional background and border via `RectangleStyle`
+- `TextBlockResult` with rendered line count, content height, outer box width/height and final baseline `y`
+- `TextBlockFragmentResult` with rendered metrics plus optional `TextBlockContinuation`
+
+Wrapping rules are intentionally narrow and explicit:
+
+- the provided `width` always means content width, not outer box width
+- explicit newlines are preserved
+- spaces and tabs act as wrap opportunities and collapse to single spaces between tokens
+- leading and trailing spaces inside each newline-delimited paragraph are ignored
+- tokens that do not fit on an empty line are split deterministically at character boundaries
+- if a single character is wider than the available width, it is placed alone on a line
+- optional background and border are drawn around the padded outer box before text rendering
+- fragment `maxHeight` refers to the available outer block height, including padding when configured
+- fragment continuation preserves the wrapped remaining lines for manual rendering on a later page
+- if no line fits inside the available fragment height, nothing is rendered and the full remaining content stays in the continuation
+- document-level auto-flow reuses the same fragment/continuation path instead of introducing a second pagination system
+- auto-created continuation pages reuse the start page size and are inserted after the last page used by the flow
+
+Not supported today:
+
+- general automatic page-break management beyond the current single-block flow helper
+- arbitrary flowing across pages beyond one start region and one repeated continuation region
+- arbitrary multi-region flow plans, headers/footers or a general document layout engine
+- rounded corners or clipping
+- justification or vertical alignment
+- kerning-aware layout or shaping-aware layout
+- rich text spans within one block
+
+## Page Template Scope
+
+Supported today:
+
+- `PageTemplate` with `apply(Page $page): void`
+- `Document::setDefaultPageTemplate(...)`
+- eager template application at page creation time through the existing public `Page` API
+- repeated static decoration on pages created by `Document::addPage(...)`
+- repeated static decoration on continuation pages auto-created by `Document::flowTextBlock(...)` and `Document::flowTable(...)`
+
+Important semantics:
+
+- templates are applied only to pages created after the default template is set
+- existing pages are not retroactively modified
+- templates are static and eager, not deferred to write time
+- template operations participate in the same page operation ordering as all other content
+
+Not supported today:
+
+- dynamic page numbers or total-page placeholders
+- deferred write-time templating
+- first-page, continuation-page, odd/even or section-aware variants
+- a header/footer engine or a general template DSL
+
+## Page Numbering Scope
+
+Supported today:
+
+- `PageSelection::all()`, `PageSelection::from(...)` and `PageSelection::between(...)` with 1-based page positions
+- `PageNumberRegion`
+- `PageNumberOptions`
+- `PageNumberResult`
+- `Document::numberPages(...)`
+- left, center and right alignment inside a fixed numbering region
+- optional prefix, suffix, custom font size and existing `TextOptions`
+- optional eager current-of-total formatting via `withCurrentOfTotal(...)`
+- numbering after regular page creation, auto-flow-created pages and page-template decoration
+
+Important semantics:
+
+- numbering applies only to the pages that exist at call time
+- numbering uses the current document page order
+- selections are evaluated against the current 1-based page order
+- `PageSelection::from(2)` is the practical skip-cover-page case
+- `PageSelection::between(2, 10)` is inclusive and is truncated at the current document end if needed
+- numbering is eager and explicit: it appends text operations to each current page
+- pages added later are not automatically numbered
+- calling the helper again stamps additional numbering text again
+- if current-of-total formatting is enabled, the total refers to the selected numbered page set, not the full document page count
+
+Not supported today:
+
+- deferred placeholders
+- `Page X of Y`
+- automatic renumbering after later page insertions or deletions
+- odd/even, first-page or section-aware variants
+- a header/footer engine
+
+## Table Scope
+
+Supported today:
+
+- `Table`, `TableColumn`, `TableRow`, `TableCell`
+- `TableOptions`, `TableResult`, `TableContinuation` and `TableFragmentResult`
+- `TableFlowPlan`, `TableFlowResult` and `Document::flowTable(...)`
+- `Page::drawTable(...)`
+- `Page::drawTableFragment(...)`
+- `Page::continueTableFragment(...)`
+- deterministic fixed, flex and mixed fixed+flex column sizing
+- one optional header row plus body rows
+- wrapped text-only cells
+- header/body section styling via `TextBlockOptions`
+- cell padding, text color, background and border styling through existing value objects
+
+Important semantics:
+
+- `x` and `y` define the top-left outer corner of the table
+- fixed columns consume their explicit widths first
+- remaining width is distributed deterministically across flex columns by weight
+- if fixed widths exceed the available table width, rendering fails clearly instead of silently shrinking columns
+- row height is the maximum outer cell height in the row
+- cell text is top-aligned within the row
+- `drawTableFragment(...)` interprets `maxHeight` as the available outer fragment height
+- whole body rows remain atomic; rows are not split across fragments
+- continuation fragments automatically repeat the optional single header row
+- if the next body row cannot fit into an otherwise empty fragment region, rendering fails clearly instead of splitting the row
+- `Document::flowTable(...)` reuses the same fragment/continuation path with one first region and one repeated continuation region
+- auto-created continuation pages reuse the start page size and receive the current default page template
+- continuation flow regions must fit the repeated header plus at least one body row or the flow fails clearly
+- rendering stays eager on pages; document-level table flow is still a narrow helper, not a general layout engine
+
+Not supported today:
+
+- row spans or column spans
+- images in cells
+- rich text in cells
+- nested tables
+- vertical alignment inside cells
+- arbitrary multi-region table layout or a general structured-content flow engine
+
+## Mixed Content Flow Scope
+
+Supported today:
+
+- `ContentSequence`
+- `ContentFlowPlan` and `ContentFlowResult`
+- `Document::flowContent(...)`
+- `TextContentBlock`
+- `ImageContentBlock`
+- `ImageBlockOptions`
+- `TableContentBlock`
+- `SpacerBlock`
+- one ordered vertical sequence rendered from top to bottom
+- one start page, one first region and one repeated continuation region
+- reuse of existing text-block and table fragment/continuation semantics plus atomic image placement
+
+Important semantics:
+
+- `FlowRegion::y` is interpreted as the current top edge of the available flow region
+- blocks consume height vertically from that top edge downward
+- text blocks reuse the existing text fragment path and keep their current wrapping, padding and color semantics
+- image blocks are atomic, preserve aspect ratio, default to fit-to-region-width and can apply an optional max render height plus left/center/right alignment
+- tables reuse the existing table fragment path and keep current row-atomic fragmentation plus repeated single-header behavior
+- spacers are explicit fixed-height blocks with no margin collapsing or implicit spacing rules
+- if the current page cannot fit the next minimum viable fragment, the helper moves to an auto-created continuation page
+- if the continuation region cannot fit the current block type's minimum viable fragment, the helper fails clearly
+
+Not supported today:
+
+- arbitrary drawing blocks as flow blocks
+- image fragmentation, cropping, rotation or arbitrary transforms
+- side-by-side columns, floating content or nested flow containers
+- a general region manager or full layout engine
+
+## Navigation Scope
+
+Supported today:
+
+- `Page::addLink(...)` with `LinkRect` and `LinkTarget`
+- `Page::addAnchor(...)` with reusable `Anchor` handles
+- external URL links
+- internal page links to the top of an existing page
+- internal page links to a specific vertical page position
+- internal links to reusable anchors
+- `Document::addOutline(...)` with typed `OutlineItem` trees
+- outline targets to pages, page positions, anchors and URLs
+- `Document::drawOutlineTableOfContents(...)` and `continueOutlineTableOfContents(...)`
+- `Document::insertOutlineTableOfContentsBefore(...)` with `TableOfContentsPagePlan`
+- proper PDF link annotations and outline objects
+
+Important semantics:
+
+- links are eager page mutations and independent from text rendering
+- link rectangles use PDF points and describe explicit clickable areas
+- anchors bind a page plus a vertical PDF-point destination and are resolved eagerly during output
+- internal page and anchor targets must belong to the same document
+- outlines are stored in insertion order and resolved against the current page order during output
+- outline trees are written in deterministic parent/child/sibling order and are expanded by default
+- visible TOCs are generated eagerly from the current outline tree, render clickable rows and keep page numbers eager for internal targets only
+- visible TOCs can optionally render dotted leaders for internal page-number rows; URL rows still omit page numbers and leaders
+- visible TOCs can still be rendered manually into explicit caller-provided pages and regions with manual continuation
+- `insertOutlineTableOfContentsBefore(...)` dry-runs the current outline tree against assumed inserted TOC page counts until the final TOC page count stabilizes, then inserts and renders the TOC eagerly once
+- inserted pages are eager document-bound pages immediately and default to the reference page size when no explicit size is provided
+- duplicated pages are new document-bound pages inserted immediately after the source page, copy the source page's rendered content operations and page-local link regions and do not re-apply the current default page template
+- duplicated page-local links keep the same targets as the source page used; document-level outlines, visible TOCs and public anchor handles are not duplicated automatically
+- appended pages are new target-document pages created from another in-memory `kalle/pdf` document, import page-local content and link regions and remap internal page/page+y/anchor links within the appended page set
+- `appendDocument(...)` does not import document-level outlines from the source document and does not regenerate already eager visible TOCs or page numbers
+- page reordering changes only the current document order; existing page handles, page content and navigation targets remain bound to the same `Page` objects
+- page deletion removes one page from the current document order only when no surviving link or outline target would still point to that page or anchors on it
+- removed pages stop belonging to the document for later structure operations, while surviving pages keep their identity and content unchanged
+- detached pages are rejected by later document-structure APIs and by navigation mutations that require live page targets such as `Page::addLink(...)` and `Page::addAnchor(...)`
+- eager page numbers and already rendered visible TOCs are not auto-updated after later page reordering or deletion unless the helper is run again
+
+Not supported today:
+
+- arbitrary annotation types
+- notes, file attachments, rich media or JavaScript actions
+- named destination trees or a destination-management API
+- x/y/zoom/fit-mode configuration APIs beyond the current page-top and page+y helpers
+- outline style/color customization, collapsed-state configuration, odd/even variants or a header/footer engine
+- automatic TOC generation beyond the current outline-tree before-reference helper, automatic renumbering/re-rendering after page reordering or deletion, or a general tab-stop/leader engine
+
+## Image Support Matrix
+
+| Format | Supported today | Unsupported today |
+| --- | --- | --- |
+| JPEG | 8-bit grayscale, 8-bit RGB | CMYK and other JPEG color models |
+| PNG | non-animated, non-interlaced, 8-bit grayscale, 8-bit RGB | transparency, palette, interlacing, animation, other bit depths |
+
+Image data is reused deterministically within one document when the same underlying image content is placed more than once.
+
+## Metadata Support
+
+Supported today through the PDF `/Info` dictionary:
+
+- `Title`
+- `Author`
+- `Subject`
+- `Keywords`
+
+Not supported today:
+
+- XMP metadata
+- creator and producer fields
+- creation and modification timestamps
+- standards-specific metadata layers
+
+The `/Info` object is only written when at least one metadata field is set.
+
+## Validation and Errors
+
+At a high level:
+
+- invalid numeric public API inputs raise `Kalle\Pdf\Exception\ValidationException`
+- invalid RGB channel values raise `Kalle\Pdf\Exception\ValidationException`
+- invalid padding values raise `Kalle\Pdf\Exception\ValidationException`
+- invalid fragment max heights raise `Kalle\Pdf\Exception\ValidationException`
+- invalid flow regions, foreign start pages or non-viable continuation regions raise `Kalle\Pdf\Exception\ValidationException`
+- invalid page-number regions, starting numbers or page-number font sizes raise `Kalle\Pdf\Exception\ValidationException`
+- invalid or empty page selections raise `Kalle\Pdf\Exception\ValidationException`
+- invalid table widths, fragment heights, column definitions, row/cell mismatches, over-padded cell widths, non-fitting whole rows or non-viable continuation table-flow regions raise `Kalle\Pdf\Exception\ValidationException`
+- template application failures surface through the same existing page-operation exceptions
+- missing or unreadable fonts raise `Kalle\Pdf\Exception\InvalidFontException`
+- unsupported font formats raise `Kalle\Pdf\Exception\UnsupportedFontException`
+- unsupported text for the current alpha font/text scope raises `Kalle\Pdf\Exception\UnsupportedTextException`
+- invalid text-block widths or line heights raise `Kalle\Pdf\Exception\ValidationException`
+- missing or unreadable images raise `Kalle\Pdf\Exception\InvalidImageException`
+- unsupported image formats or unsupported PNG variants raise `Kalle\Pdf\Exception\UnsupportedImageException`
+- `Document::output()` without pages raises `Kalle\Pdf\Exception\InvalidDocumentException`
+- `Document::save()` raises `Kalle\Pdf\Exception\WriteFailure` for empty paths, directory targets or write failures
+
+The alpha validates obvious invalid inputs, but it does not reject operations just because they fall outside the visible page area.
+
+## Examples and Tests
+
+Run the examples:
+
+```bash
+php examples/hello_world.php
+php examples/color_and_fill.php
+php examples/embedded_font.php
+php examples/text_block.php
+php examples/text_block_fragments.php
+php examples/text_flow.php
+php examples/page_template.php
+php examples/page_numbers.php
+php examples/table.php
+php examples/table_fragments.php
+php examples/table_flow.php
+php examples/content_flow.php
+```
+
+Run the full test suite:
+
+```bash
+composer test
+```
+
+Run only unit tests:
+
+```bash
+composer test:unit
+```
+
+Run only integration tests:
+
+```bash
+composer test:integration
+```
+
+Run the full QA suite:
+
+```bash
+composer qa
+```
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Alpha Scope](docs/alpha-scope.md)
+- [Examples](examples/README.md)
+- [Contributing](CONTRIBUTING.md)
+- [Changelog](CHANGELOG.md)

@@ -1,0 +1,505 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Kalle\Pdf\Internal\Font;
+
+use Kalle\Pdf\Exception\InvalidFontException;
+use Kalle\Pdf\Exception\UnsupportedFontException;
+
+final class TrueTypeFontReader
+{
+    public static function fromPath(string $path): TrueTypeFontAsset
+    {
+        $resolvedPath = realpath($path);
+
+        if ($resolvedPath === false || !is_file($resolvedPath)) {
+            throw new InvalidFontException(sprintf('Font file not found: "%s".', $path));
+        }
+
+        $data = file_get_contents($resolvedPath);
+
+        if ($data === false) {
+            throw new InvalidFontException(sprintf('Unable to read font file: "%s".', $resolvedPath));
+        }
+
+        return (new self())->parse($resolvedPath, $data);
+    }
+
+    private function parse(string $path, string $data): TrueTypeFontAsset
+    {
+        $sfntVersion = substr($data, 0, 4);
+
+        if ($sfntVersion === 'OTTO') {
+            throw new UnsupportedFontException('OpenType CFF fonts are not supported yet. Register a TrueType .ttf font instead.');
+        }
+
+        if ($sfntVersion === 'ttcf') {
+            throw new UnsupportedFontException('TrueType collections are not supported yet. Register a single TrueType .ttf font instead.');
+        }
+
+        if ($sfntVersion !== "\x00\x01\x00\x00" && $sfntVersion !== 'true') {
+            throw new UnsupportedFontException('Unsupported font format. Only TrueType .ttf fonts are supported in this alpha.');
+        }
+
+        $tables = $this->parseTableDirectory($data);
+        $head = $this->readHeadTable($data, $tables);
+        $hhea = $this->readHheaTable($data, $tables);
+        $maxp = $this->readMaxpTable($data, $tables);
+        $widths = $this->readAdvanceWidths($data, $tables, $hhea['numberOfHMetrics'], $maxp['numGlyphs']);
+        $cmap = $this->readCmapFormat4($data, $tables);
+        $post = $this->readPostTable($data, $tables);
+        $os2 = $this->readOs2Table($data, $tables);
+
+        $unitsPerEm = $head['unitsPerEm'];
+        $widthsByGlyphId = array_map(
+            fn (int $width): int => $this->scaleMetric($width, $unitsPerEm),
+            $widths
+        );
+        $missingWidth = $widthsByGlyphId[0] ?? 0;
+        $glyphIdByCodePoint = $this->buildGlyphIdMap($data, $cmap);
+
+        $postScriptName = $this->readPostScriptName($data, $tables, pathinfo($path, PATHINFO_FILENAME));
+        $flags = 32;
+
+        if ($post['isFixedPitch']) {
+            $flags |= 1;
+        }
+
+        if ($post['italicAngle'] !== 0.0 || ($head['macStyle'] & 0b10) !== 0) {
+            $flags |= 64;
+        }
+
+        $ascent = $this->scaleMetric($os2['ascender'] ?? $hhea['ascent'], $unitsPerEm);
+        $descent = $this->scaleMetric($os2['descender'] ?? $hhea['descent'], $unitsPerEm);
+        $capHeight = $this->scaleMetric($os2['capHeight'] ?? ($os2['ascender'] ?? $hhea['ascent']), $unitsPerEm);
+        $fontBBox = [
+            $this->scaleMetric($head['xMin'], $unitsPerEm),
+            $this->scaleMetric($head['yMin'], $unitsPerEm),
+            $this->scaleMetric($head['xMax'], $unitsPerEm),
+            $this->scaleMetric($head['yMax'], $unitsPerEm),
+        ];
+        $stemV = max(80, (int) round(($os2['weightClass'] ?? 400) / 5));
+
+        return new TrueTypeFontAsset(
+            key: hash('sha256', $data),
+            path: $path,
+            data: $data,
+            postScriptName: $postScriptName,
+            fontBBox: $fontBBox,
+            ascent: $ascent,
+            descent: $descent,
+            capHeight: $capHeight,
+            italicAngle: $post['italicAngle'],
+            flags: $flags,
+            stemV: $stemV,
+            missingWidth: $missingWidth,
+            widthsByGlyphId: $widthsByGlyphId,
+            glyphIdByCodePoint: $glyphIdByCodePoint
+        );
+    }
+
+    /**
+     * @return array<string, array{offset:int, length:int}>
+     */
+    private function parseTableDirectory(string $data): array
+    {
+        $numTables = $this->readUInt16($data, 4);
+        $tables = [];
+
+        for ($index = 0; $index < $numTables; $index++) {
+            $recordOffset = 12 + ($index * 16);
+            $tag = substr($data, $recordOffset, 4);
+            $offset = $this->readUInt32($data, $recordOffset + 8);
+            $length = $this->readUInt32($data, $recordOffset + 12);
+            $tables[$tag] = ['offset' => $offset, 'length' => $length];
+        }
+
+        return $tables;
+    }
+
+    /**
+     * @param array<string, array{offset:int, length:int}> $tables
+     *
+     * @return array{unitsPerEm:int, xMin:int, yMin:int, xMax:int, yMax:int, macStyle:int}
+     */
+    private function readHeadTable(string $data, array $tables): array
+    {
+        $table = $this->requiredTable($tables, 'head');
+        $offset = $table['offset'];
+
+        return [
+            'unitsPerEm' => $this->readUInt16($data, $offset + 18),
+            'xMin' => $this->readInt16($data, $offset + 36),
+            'yMin' => $this->readInt16($data, $offset + 38),
+            'xMax' => $this->readInt16($data, $offset + 40),
+            'yMax' => $this->readInt16($data, $offset + 42),
+            'macStyle' => $this->readUInt16($data, $offset + 44),
+        ];
+    }
+
+    /**
+     * @param array<string, array{offset:int, length:int}> $tables
+     *
+     * @return array{ascent:int, descent:int, numberOfHMetrics:int}
+     */
+    private function readHheaTable(string $data, array $tables): array
+    {
+        $table = $this->requiredTable($tables, 'hhea');
+        $offset = $table['offset'];
+
+        return [
+            'ascent' => $this->readInt16($data, $offset + 4),
+            'descent' => $this->readInt16($data, $offset + 6),
+            'numberOfHMetrics' => $this->readUInt16($data, $offset + 34),
+        ];
+    }
+
+    /**
+     * @param array<string, array{offset:int, length:int}> $tables
+     *
+     * @return array{numGlyphs:int}
+     */
+    private function readMaxpTable(string $data, array $tables): array
+    {
+        $table = $this->requiredTable($tables, 'maxp');
+
+        return [
+            'numGlyphs' => $this->readUInt16($data, $table['offset'] + 4),
+        ];
+    }
+
+    /**
+     * @param array<string, array{offset:int, length:int}> $tables
+     *
+     * @return list<int>
+     */
+    private function readAdvanceWidths(string $data, array $tables, int $numberOfHMetrics, int $numGlyphs): array
+    {
+        $table = $this->requiredTable($tables, 'hmtx');
+        $offset = $table['offset'];
+        $advanceWidths = [];
+        $lastAdvanceWidth = 0;
+
+        for ($glyphId = 0; $glyphId < $numGlyphs; $glyphId++) {
+            if ($glyphId < $numberOfHMetrics) {
+                $metricOffset = $offset + ($glyphId * 4);
+                $lastAdvanceWidth = $this->readUInt16($data, $metricOffset);
+            }
+
+            $advanceWidths[] = $lastAdvanceWidth;
+        }
+
+        return $advanceWidths;
+    }
+
+    /**
+     * @param array<string, array{offset:int, length:int}> $tables
+     *
+     * @return array{endCodes:list<int>, startCodes:list<int>, idDeltas:list<int>, idRangeOffsets:list<int>, idRangeOffsetsOffset:int}
+     */
+    private function readCmapFormat4(string $data, array $tables): array
+    {
+        $table = $this->requiredTable($tables, 'cmap');
+        $offset = $table['offset'];
+        $numTables = $this->readUInt16($data, $offset + 2);
+        $selectedOffset = null;
+
+        for ($index = 0; $index < $numTables; $index++) {
+            $recordOffset = $offset + 4 + ($index * 8);
+            $platformId = $this->readUInt16($data, $recordOffset);
+            $encodingId = $this->readUInt16($data, $recordOffset + 2);
+            $subtableOffset = $offset + $this->readUInt32($data, $recordOffset + 4);
+            $format = $this->readUInt16($data, $subtableOffset);
+
+            if ($format !== 4) {
+                continue;
+            }
+
+            if ($platformId === 3 && $encodingId === 1) {
+                $selectedOffset = $subtableOffset;
+                break;
+            }
+
+            if ($platformId === 0 && $selectedOffset === null) {
+                $selectedOffset = $subtableOffset;
+            }
+        }
+
+        if ($selectedOffset === null) {
+            throw new UnsupportedFontException('The TrueType font does not expose a Unicode BMP cmap compatible with the current alpha text scope.');
+        }
+
+        $segCount = intdiv($this->readUInt16($data, $selectedOffset + 6), 2);
+        $endCodesOffset = $selectedOffset + 14;
+        $startCodesOffset = $endCodesOffset + ($segCount * 2) + 2;
+        $idDeltasOffset = $startCodesOffset + ($segCount * 2);
+        $idRangeOffsetsOffset = $idDeltasOffset + ($segCount * 2);
+        $endCodes = [];
+        $startCodes = [];
+        $idDeltas = [];
+        $idRangeOffsets = [];
+
+        for ($index = 0; $index < $segCount; $index++) {
+            $endCodes[] = $this->readUInt16($data, $endCodesOffset + ($index * 2));
+            $startCodes[] = $this->readUInt16($data, $startCodesOffset + ($index * 2));
+            $idDeltas[] = $this->readInt16($data, $idDeltasOffset + ($index * 2));
+            $idRangeOffsets[] = $this->readUInt16($data, $idRangeOffsetsOffset + ($index * 2));
+        }
+
+        return [
+            'endCodes' => $endCodes,
+            'startCodes' => $startCodes,
+            'idDeltas' => $idDeltas,
+            'idRangeOffsets' => $idRangeOffsets,
+            'idRangeOffsetsOffset' => $idRangeOffsetsOffset,
+        ];
+    }
+
+    /**
+     * @param array<string, array{offset:int, length:int}> $tables
+     *
+     * @return array{italicAngle:float, isFixedPitch:bool}
+     */
+    private function readPostTable(string $data, array $tables): array
+    {
+        if (!isset($tables['post'])) {
+            return ['italicAngle' => 0.0, 'isFixedPitch' => false];
+        }
+
+        $offset = $tables['post']['offset'];
+
+        return [
+            'italicAngle' => $this->readFixed32($data, $offset + 4),
+            'isFixedPitch' => $this->readUInt32($data, $offset + 12) !== 0,
+        ];
+    }
+
+    /**
+     * @param array<string, array{offset:int, length:int}> $tables
+     *
+     * @return array{weightClass?:int, ascender?:int, descender?:int, capHeight?:int}
+     */
+    private function readOs2Table(string $data, array $tables): array
+    {
+        if (!isset($tables['OS/2'])) {
+            return [];
+        }
+
+        $table = $tables['OS/2'];
+        $offset = $table['offset'];
+        $length = $table['length'];
+        $version = $this->readUInt16($data, $offset);
+        $values = [
+            'weightClass' => $this->readUInt16($data, $offset + 4),
+            'ascender' => $this->readInt16($data, $offset + 68),
+            'descender' => $this->readInt16($data, $offset + 70),
+        ];
+
+        if ($version >= 2 && $length >= 90) {
+            $values['capHeight'] = $this->readInt16($data, $offset + 88);
+        }
+
+        return $values;
+    }
+
+    /**
+     * @param array<string, array{offset:int, length:int}> $tables
+     */
+    private function readPostScriptName(string $data, array $tables, string $fallback): string
+    {
+        if (!isset($tables['name'])) {
+            return $this->sanitizeFontName($fallback);
+        }
+
+        $table = $tables['name'];
+        $offset = $table['offset'];
+        $count = $this->readUInt16($data, $offset + 2);
+        $stringOffset = $offset + $this->readUInt16($data, $offset + 4);
+        $candidates = [];
+
+        for ($index = 0; $index < $count; $index++) {
+            $recordOffset = $offset + 6 + ($index * 12);
+            $platformId = $this->readUInt16($data, $recordOffset);
+            $encodingId = $this->readUInt16($data, $recordOffset + 2);
+            $languageId = $this->readUInt16($data, $recordOffset + 4);
+            $nameId = $this->readUInt16($data, $recordOffset + 6);
+            $length = $this->readUInt16($data, $recordOffset + 8);
+            $nameOffset = $this->readUInt16($data, $recordOffset + 10);
+
+            if ($nameId !== 6) {
+                continue;
+            }
+
+            $rawName = substr($data, $stringOffset + $nameOffset, $length);
+            $decoded = $this->decodeNameRecord($rawName, $platformId, $encodingId);
+
+            if ($decoded === null) {
+                continue;
+            }
+
+            $priority = match (true) {
+                $platformId === 3 && $languageId === 0x0409 => 0,
+                $platformId === 3 => 1,
+                $platformId === 0 => 2,
+                default => 3,
+            };
+            $candidates[$priority] = $decoded;
+        }
+
+        ksort($candidates);
+        $name = array_shift($candidates);
+
+        return $this->sanitizeFontName($name ?? $fallback);
+    }
+
+    private function decodeNameRecord(string $rawName, int $platformId, int $encodingId): ?string
+    {
+        if ($platformId === 3 || $platformId === 0) {
+            return mb_convert_encoding($rawName, 'UTF-8', 'UTF-16BE');
+        }
+
+        if ($platformId === 1 && $encodingId === 0) {
+            return $rawName;
+        }
+
+        return null;
+    }
+
+    private function sanitizeFontName(string $name): string
+    {
+        $sanitized = preg_replace('/[^A-Za-z0-9_.-]+/', '-', $name);
+        $sanitized = trim((string) $sanitized, '-');
+
+        return $sanitized !== '' ? $sanitized : 'EmbeddedFont';
+    }
+
+    /**
+     * @param array{endCodes:list<int>, startCodes:list<int>, idDeltas:list<int>, idRangeOffsets:list<int>, idRangeOffsetsOffset:int} $cmap
+     *
+     * @return array<int, int>
+     */
+    private function buildGlyphIdMap(string $data, array $cmap): array
+    {
+        $glyphIdByCodePoint = [];
+
+        for ($codePoint = 0; $codePoint <= 0xFFFF; $codePoint++) {
+            $glyphId = $this->glyphIdForCodePoint($data, $codePoint, $cmap);
+
+            if ($glyphId === 0) {
+                continue;
+            }
+
+            $glyphIdByCodePoint[$codePoint] = $glyphId;
+        }
+
+        return $glyphIdByCodePoint;
+    }
+
+    /**
+     * @param array{endCodes:list<int>, startCodes:list<int>, idDeltas:list<int>, idRangeOffsets:list<int>, idRangeOffsetsOffset:int} $cmap
+     */
+    private function glyphIdForCodePoint(string $data, int $codePoint, array $cmap): int
+    {
+        $segmentCount = count($cmap['endCodes']);
+
+        for ($segmentIndex = 0; $segmentIndex < $segmentCount; $segmentIndex++) {
+            $endCode = $cmap['endCodes'][$segmentIndex];
+            $startCode = $cmap['startCodes'][$segmentIndex];
+
+            if ($codePoint < $startCode || $codePoint > $endCode) {
+                continue;
+            }
+
+            $idRangeOffset = $cmap['idRangeOffsets'][$segmentIndex];
+
+            if ($idRangeOffset === 0) {
+                return ($codePoint + $cmap['idDeltas'][$segmentIndex]) & 0xFFFF;
+            }
+
+            $glyphIndexAddress = $cmap['idRangeOffsetsOffset']
+                + ($segmentIndex * 2)
+                + $idRangeOffset
+                + (($codePoint - $startCode) * 2);
+
+            if ($glyphIndexAddress + 2 > strlen($data)) {
+                return 0;
+            }
+
+            $glyphId = $this->readUInt16($data, $glyphIndexAddress);
+
+            if ($glyphId === 0) {
+                return 0;
+            }
+
+            return ($glyphId + $cmap['idDeltas'][$segmentIndex]) & 0xFFFF;
+        }
+
+        return 0;
+    }
+
+    /**
+     * @param array<string, array{offset:int, length:int}> $tables
+     *
+     * @return array{offset:int, length:int}
+     */
+    private function requiredTable(array $tables, string $tag): array
+    {
+        $table = $tables[$tag] ?? null;
+
+        if ($table === null) {
+            throw new UnsupportedFontException(sprintf('The TrueType font is missing the required "%s" table.', $tag));
+        }
+
+        return $table;
+    }
+
+    private function readUInt16(string $data, int $offset): int
+    {
+        $bytes = substr($data, $offset, 2);
+
+        if (strlen($bytes) !== 2) {
+            throw new InvalidFontException('Unexpected end of font data while reading an unsigned 16-bit integer.');
+        }
+
+        return (ord($bytes[0]) << 8) | ord($bytes[1]);
+    }
+
+    private function readInt16(string $data, int $offset): int
+    {
+        $value = $this->readUInt16($data, $offset);
+
+        return $value >= 0x8000 ? $value - 0x10000 : $value;
+    }
+
+    private function readUInt32(string $data, int $offset): int
+    {
+        $bytes = substr($data, $offset, 4);
+
+        if (strlen($bytes) !== 4) {
+            throw new InvalidFontException('Unexpected end of font data while reading an unsigned 32-bit integer.');
+        }
+
+        return (ord($bytes[0]) << 24)
+            | (ord($bytes[1]) << 16)
+            | (ord($bytes[2]) << 8)
+            | ord($bytes[3]);
+    }
+
+    private function readInt32(string $data, int $offset): int
+    {
+        $value = $this->readUInt32($data, $offset);
+
+        return $value >= 0x80000000 ? $value - 0x100000000 : $value;
+    }
+
+    private function readFixed32(string $data, int $offset): float
+    {
+        return $this->readInt32($data, $offset) / 65536;
+    }
+
+    private function scaleMetric(int $value, int $unitsPerEm): int
+    {
+        return (int) round(($value * 1000) / $unitsPerEm);
+    }
+}
