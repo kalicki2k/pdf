@@ -28,6 +28,7 @@ The project uses a simple changelog with explicit alpha scope notes instead of r
 - UTF-8 text input for embedded TrueType fonts via a simple Unicode codepoint-to-glyph path while built-in Helvetica stays on WinAnsi
 - Automatic glyph-usage-based subsetting for embedded TrueType fonts on the composite Type0/CIDFontType2 path
 - External PDF append from classic non-encrypted PDF files on disk via `Document::appendPdf(...)`
+- PNG support for every color type, bit depths 1/2/4/8/16, Adam7 interlacing and `tRNS` transparency, with alpha written as PDF soft masks and palette images as indexed color spaces
 
 ### Still Explicitly Not Included
 

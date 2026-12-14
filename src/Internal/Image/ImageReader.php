@@ -35,7 +35,7 @@ final class ImageReader
             str_starts_with($data, "\xFF\xD8") => JpegImageReader::fromBinary($resolvedPath, $data),
             str_starts_with($data, "\x89PNG\r\n\x1A\n") => PngImageReader::fromBinary($resolvedPath, $data),
             default => throw new UnsupportedImageException(
-                sprintf('Only JPEG and a limited PNG subset are supported in this alpha. Unsupported file: %s', $resolvedPath)
+                sprintf('Only JPEG and PNG images are supported in this alpha. Unsupported file: %s', $resolvedPath)
             ),
         };
     }

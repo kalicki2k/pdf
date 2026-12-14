@@ -504,16 +504,16 @@ final class ContentFlowTest extends TestCase
         );
     }
 
-    public function testFlowContentRejectsUnsupportedImageFormatsClearly(): void
+    public function testFlowContentRejectsAnimatedPngClearly(): void
     {
         $document = new Document();
         $startPage = $document->addPage();
 
         $this->expectException(UnsupportedImageException::class);
-        $this->expectExceptionMessage('Only grayscale and RGB PNG images are supported');
+        $this->expectExceptionMessage('Animated PNG is not supported in this alpha.');
 
         $document->flowContent(
-            ContentSequence::of(ImageContentBlock::fromPath($this->palettePngFixturePath())),
+            ContentSequence::of(ImageContentBlock::fromPath($this->animatedPngFixturePath())),
             $startPage,
             ContentFlowPlan::withRegions(
                 first: FlowRegion::of(50, 760, 200, 120),
@@ -528,7 +528,7 @@ final class ContentFlowTest extends TestCase
         $startPage = $document->addPage();
 
         $this->expectException(UnsupportedImageException::class);
-        $this->expectExceptionMessage('Only JPEG and a limited PNG subset are supported in this alpha.');
+        $this->expectExceptionMessage('Only JPEG and PNG images are supported in this alpha.');
 
         $document->flowContent(
             ContentSequence::of(ImageContentBlock::fromPath($this->ttfFixturePath())),
@@ -628,8 +628,8 @@ final class ContentFlowTest extends TestCase
         return __DIR__ . '/../Fixtures/images/sample_rgb.png';
     }
 
-    private function palettePngFixturePath(): string
+    private function animatedPngFixturePath(): string
     {
-        return __DIR__ . '/../Fixtures/images/unsupported_palette.png';
+        return __DIR__ . '/../Fixtures/images/animated.png';
     }
 }

@@ -93,7 +93,12 @@ final class PdfWriter
         $imageObjectIds = [];
 
         foreach ($resources->images() as $imageResource) {
-            $imageObjectIds[$imageResource->resourceName] = $registry->reserve();
+            $image = $definition->imageAssets()->imageFor($imageResource->asset);
+            $imageObjectId = $registry->reserve();
+
+            $imageObjectIds[$imageResource->resourceName] = $image->softMask === null
+                ? ImageObjectReference::plain($imageObjectId)
+                : ImageObjectReference::withSoftMask($imageObjectId, $registry->reserve());
         }
 
         $importedPageObjectIds = [];
@@ -216,10 +221,23 @@ final class PdfWriter
         }
 
         foreach ($resources->images() as $imageResource) {
+            $image = $definition->imageAssets()->imageFor($imageResource->asset);
+            $imageObject = $imageObjectIds[$imageResource->resourceName];
+
             $registry->assign(
-                $imageObjectIds[$imageResource->resourceName],
-                $this->buildImageObject($definition->imageAssets()->imageFor($imageResource->asset))
+                $imageObject->imageObjectId,
+                $this->buildImageObject($image, $imageObject->softMaskObjectId)
             );
+
+            if ($imageObject->softMaskObjectId === null) {
+                continue;
+            }
+
+            if ($image->softMask === null) {
+                throw new LogicException('Image resources must provide a soft mask when a soft mask object is reserved.');
+            }
+
+            $registry->assign($imageObject->softMaskObjectId, $this->buildImageObject($image->softMask));
         }
 
         foreach ($resources->importedPages() as $importedPageResource) {
@@ -351,7 +369,7 @@ final class PdfWriter
 
     /**
      * @param array<string, FontObjectReference> $fontObjectIds
-     * @param array<string, int> $imageObjectIds
+     * @param array<string, ImageObjectReference> $imageObjectIds
      * @param array<string, ImportedPdfPageObjectReference> $importedPageObjectIds
      */
     private function buildResourceDictionary(
@@ -385,7 +403,7 @@ final class PdfWriter
                     static function (ImageAssetReference $image) use ($resources, $imageObjectIds): string {
                         $resourceName = $resources->imageResourceName($image);
 
-                        return sprintf('/%s %d 0 R', $resourceName, $imageObjectIds[$resourceName]);
+                        return sprintf('/%s %d 0 R', $resourceName, $imageObjectIds[$resourceName]->imageObjectId);
                     },
                     $usage->images()
                 )
@@ -423,7 +441,7 @@ final class PdfWriter
 
     /**
      * @param array<string, FontObjectReference> $fontObjectIds
-     * @param array<string, int> $imageObjectIds
+     * @param array<string, ImageObjectReference> $imageObjectIds
      * @param array<string, ImportedPdfPageObjectReference> $importedPageObjectIds
      */
     private function buildPageObject(
@@ -832,14 +850,16 @@ final class PdfWriter
         );
     }
 
-    private function buildImageObject(PdfImage $image): string
+    private function buildImageObject(PdfImage $image, ?int $softMaskObjectId = null): string
     {
         $parts = [
             '/Type /XObject',
             '/Subtype /Image',
             sprintf('/Width %d', $image->width),
             sprintf('/Height %d', $image->height),
-            sprintf('/ColorSpace %s', $image->colorSpaceName),
+            sprintf('/ColorSpace %s', $image->palette === null
+                ? $image->colorSpaceName
+                : $this->buildIndexedColorSpace($image->colorSpaceName, $image->palette)),
             sprintf('/BitsPerComponent %d', $image->bitsPerComponent),
             sprintf('/Filter %s', $image->filterName),
         ];
@@ -854,9 +874,25 @@ final class PdfWriter
             );
         }
 
+        if ($softMaskObjectId !== null) {
+            $parts[] = sprintf('/SMask %d 0 R', $softMaskObjectId);
+        }
+
         $parts[] = sprintf('/Length %d', strlen($image->data));
 
         return sprintf("<< %s >>\nstream\n%s\nendstream", implode(' ', $parts), $image->data);
+    }
+
+    private function buildIndexedColorSpace(string $baseColorSpace, string $palette): string
+    {
+        $hex = strtoupper(bin2hex($palette));
+
+        return sprintf(
+            '[/Indexed %s %d <%s>]',
+            $baseColorSpace,
+            intdiv(strlen($palette), 3) - 1,
+            implode("\n", str_split($hex, 64))
+        );
     }
 
     private function buildBuiltInFontObject(FontReference $font, int $toUnicodeObjectId): string

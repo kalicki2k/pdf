@@ -153,29 +153,60 @@ final class ImageRenderingTest extends TestCase
         $page = (new Document())->addPage();
 
         $this->expectException(UnsupportedImageException::class);
-        $this->expectExceptionMessage('Only grayscale and RGB PNG images are supported');
+        $this->expectExceptionMessage('Only JPEG and PNG images are supported in this alpha.');
 
-        $page->drawImage($this->palettePngFixturePath(), 10, 20, 100, 50);
+        $page->drawImage(__DIR__ . '/../Fixtures/fonts/NotoMono-Regular.ttf', 10, 20, 100, 50);
     }
 
-    public function testDrawImageRejectsUnsupportedAlphaPngClearly(): void
+    public function testPalettePngIsSerializedAsIndexedImageWithItsOriginalData(): void
     {
-        $page = (new Document())->addPage();
+        $document = new Document();
+        $document->addPage()->drawImage($this->palettePngFixturePath(), 10, 20, 100, 50);
 
-        $this->expectException(UnsupportedImageException::class);
-        $this->expectExceptionMessage('Only grayscale and RGB PNG images are supported');
+        $output = $document->output();
 
-        $page->drawImage($this->alphaPngFixturePath(), 10, 20, 100, 50);
+        self::assertSame(1, substr_count($output, '/Subtype /Image'));
+        self::assertStringNotContainsString('/SMask', $output);
+        self::assertStringContainsString(
+            '/ColorSpace [/Indexed /DeviceRGB 0 <3366CC>] /BitsPerComponent 8 /Filter /FlateDecode '
+            . '/DecodeParms << /Predictor 15 /Colors 1 /BitsPerComponent 8 /Columns 2 >>',
+            $output
+        );
     }
 
-    public function testDrawImageRejectsInterlacedPngClearly(): void
+    public function testAlphaPngIsSerializedWithASeparateSoftMask(): void
     {
-        $page = (new Document())->addPage();
+        $document = new Document();
+        $document->addPage()->drawImage($this->alphaPngFixturePath(), 10, 20, 100, 50);
 
-        $this->expectException(UnsupportedImageException::class);
-        $this->expectExceptionMessage('Interlaced PNG images are not supported');
+        $output = $document->output();
 
-        $page->drawImage($this->interlacedPngFixturePath(), 10, 20, 100, 50);
+        self::assertSame(2, substr_count($output, '/Subtype /Image'));
+        self::assertMatchesRegularExpression(
+            '~/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode '
+            . '/DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns 2 >> /SMask \d+ 0 R~',
+            $output
+        );
+        self::assertMatchesRegularExpression(
+            '~/Width 2 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length \d+\s*>>~',
+            $output
+        );
+    }
+
+    public function testInterlacedPngIsDecodedIntoARegularImageObject(): void
+    {
+        $document = new Document();
+        $document->addPage()->drawImage($this->interlacedPngFixturePath(), 10, 20, 100, 50);
+
+        $output = $document->output();
+
+        self::assertSame(1, substr_count($output, '/Subtype /Image'));
+        self::assertStringNotContainsString('/SMask', $output);
+        self::assertMatchesRegularExpression(
+            '~/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode '
+            . '/DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns 2 >> /Length \d+~',
+            $output
+        );
     }
 
     public function testDrawImageRejectsInvalidDimensions(): void
@@ -205,17 +236,17 @@ final class ImageRenderingTest extends TestCase
 
     private function palettePngFixturePath(): string
     {
-        return __DIR__ . '/../Fixtures/images/unsupported_palette.png';
+        return __DIR__ . '/../Fixtures/images/palette.png';
     }
 
     private function alphaPngFixturePath(): string
     {
-        return __DIR__ . '/../Fixtures/images/unsupported_alpha.png';
+        return __DIR__ . '/../Fixtures/images/alpha.png';
     }
 
     private function interlacedPngFixturePath(): string
     {
-        return __DIR__ . '/../Fixtures/images/unsupported_interlaced.png';
+        return __DIR__ . '/../Fixtures/images/interlaced.png';
     }
 
     private function copyFixtureToTemporaryFile(string $filename, string $sourcePath): string

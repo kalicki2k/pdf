@@ -80,7 +80,7 @@ Embedded font assets live separately under `Kalle\Pdf\Internal\Font`:
 - `TrueTypeFontReader` parses the current alpha TTF subset into a typed `TrueTypeFontAsset`
 - `TrueTypeSubsetBuilder` derives writer-local subset font programs from the actual embedded-font glyph usage of the current document
 
-Image metadata and format validation live under `Kalle\Pdf\Internal\Image`. That layer produces a shared internal `PdfImage` model while JPEG and PNG readers stay format-specific.
+Image metadata and format validation live under `Kalle\Pdf\Internal\Image`. That layer produces a shared internal `PdfImage` model while JPEG and PNG readers stay format-specific. `PngImageDecoder` handles the PNG variants that PDF cannot read from the PNG filter stream directly: interlaced rows and pixels carrying alpha.
 
 Document-owned image assets now also live under `Kalle\Pdf\Internal\Image`:
 
@@ -237,7 +237,7 @@ The current writer produces:
 - font resources for built-in Helvetica and document-registered embedded TrueType fonts
 - image XObjects with deterministic reuse for identical image content
 - imported-page Form XObjects plus cloned external page/resource objects for the current supported external-PDF subset
-- PNG XObjects with `FlateDecode` and matching `DecodeParms` for PNG predictor data
+- PNG XObjects with `FlateDecode` and matching `DecodeParms` for PNG predictor data, plus indexed color spaces for palette PNGs and separate 8-bit soft-mask XObjects (`/SMask`) for PNG alpha
 - optional `/Info` dictionary when document metadata is present
 - cross-reference table
 - trailer with `startxref` and `%%EOF`
@@ -275,7 +275,7 @@ That keeps the alpha code small while removing the direct coupling between publi
 
 ## Current Tradeoffs
 
-The current alpha is intentionally limited to fixed-position text, a narrow fixed-width text-block path, a narrow embedded TrueType path, RGB-only text and shape styling, stroked lines and rectangles, JPEG, a narrow PNG subset and a small set of explicit metadata fields. That keeps the surface area small while still establishing typed page content, resource registration and a writer pipeline that can grow later.
+The current alpha is intentionally limited to fixed-position text, a narrow fixed-width text-block path, a narrow embedded TrueType path, RGB-only text and shape styling, stroked lines and rectangles, JPEG and PNG images and a small set of explicit metadata fields. That keeps the surface area small while still establishing typed page content, resource registration and a writer pipeline that can grow later.
 
 ## Likely Next Areas
 

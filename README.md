@@ -35,7 +35,7 @@ Supported today:
 - RGB stroke color for lines and rectangles
 - rectangle fill with stroke-only, fill-only and stroke+fill modes
 - JPEG images
-- a narrow PNG subset
+- PNG images with all color types, bit depths and interlacing, including alpha and palette transparency (animation excluded)
 - basic PDF `/Info` metadata
 - deterministic output where reasonable for tests
 
@@ -45,7 +45,7 @@ Explicitly out of scope today:
 - general automatic page-break management beyond the current narrow block-flow helpers, justification or vertical alignment
 - rich text spans, paragraph styles or a general layout engine
 - Unicode shaping, kerning, fallback fonts or richer text measurement
-- transparency, gradients, CMYK, ICC profiles, clipping, transforms or a general path API
+- transparency for drawing operations (PNG alpha is supported through soft masks), gradients, CMYK, ICC profiles, clipping, transforms or a general path API
 - arbitrary PDF editing, selective page-range import, merge/split suites or broad external PDF manipulation
 - bulk or range page deletion or selective cross-document page import
 - forms, signatures, encryption, PDF/A or PDF/UA
@@ -542,7 +542,9 @@ Not supported today:
 | Format | Supported today | Unsupported today |
 | --- | --- | --- |
 | JPEG | 8-bit grayscale, 8-bit RGB | CMYK and other JPEG color models |
-| PNG | non-animated, non-interlaced, 8-bit grayscale, 8-bit RGB | transparency, palette, interlacing, animation, other bit depths |
+| PNG | every color type (grayscale, RGB, palette, grayscale+alpha, RGBA), bit depths 1/2/4/8/16, Adam7 interlacing and `tRNS` transparency | animation, color management (`gAMA`, `iCCP` and `sRGB` chunks are ignored) |
+
+PNG alpha becomes a separate 8-bit soft-mask image (`/SMask`) with the same dimensions, and palette PNGs become indexed color spaces. Non-interlaced grayscale, RGB and palette PNGs without transparency are handed to PDF unchanged as PNG predictor data; everything else is decoded. Decoding requires the `zlib` extension. Decoded rows are written without PNG row filters, so photographic images with alpha grow compared with their PNG source.
 
 Image data is reused deterministically within one document when the same underlying image content is placed more than once.
 
@@ -582,7 +584,8 @@ At a high level:
 - unsupported text for the current alpha font/text scope raises `Kalle\Pdf\Exception\UnsupportedTextException`
 - invalid text-block widths or line heights raise `Kalle\Pdf\Exception\ValidationException`
 - missing or unreadable images raise `Kalle\Pdf\Exception\InvalidImageException`
-- unsupported image formats or unsupported PNG variants raise `Kalle\Pdf\Exception\UnsupportedImageException`
+- unsupported image formats and animated PNGs raise `Kalle\Pdf\Exception\UnsupportedImageException`
+- malformed PNG data raises `Kalle\Pdf\Exception\InvalidImageException`
 - `Document::output()` without pages raises `Kalle\Pdf\Exception\InvalidDocumentException`
 - `Document::save()` raises `Kalle\Pdf\Exception\WriteFailure` for empty paths, directory targets or write failures
 

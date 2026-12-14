@@ -33,7 +33,7 @@ This document describes the current release scope without roadmap promises.
 - Rectangle fill with stroke-only, fill-only and stroke+fill paint modes
 - Images via `Page::drawImage()` for:
   - JPEG: 8-bit grayscale, 8-bit RGB
-  - PNG: non-animated, non-interlaced, 8-bit grayscale, 8-bit RGB
+  - PNG: every color type (grayscale, RGB, palette, grayscale+alpha, RGBA), bit depths 1/2/4/8/16, Adam7 interlacing and `tRNS` transparency; alpha is written as a PDF soft mask
 - Basic PDF `/Info` metadata:
   - `Title`
   - `Author`
@@ -52,7 +52,7 @@ This document describes the current release scope without roadmap promises.
 - Table spans, images in cells, rich-text cells or general multi-region structured-content layout
 - OpenType CFF, TTC, Unicode shaping, kerning, fallback fonts or richer text layout
 - Transparency, gradients, CMYK, ICC profiles, clipping, transforms or general path APIs
-- JPEG CMYK and PNG transparency, palette, interlacing or animation
+- JPEG CMYK and animated PNG; PNG color management chunks (`gAMA`, `iCCP`, `sRGB`) are ignored
 - Arbitrary PDF editing, page-range import, merge, split or broad external PDF manipulation
 - Bulk/range page deletion or selective cross-document page cloning/import
 - Forms, signatures, encryption, PDF/A or PDF/UA
@@ -116,6 +116,8 @@ This document describes the current release scope without roadmap promises.
 - Mixed-content image blocks are atomic, reuse `Page::drawImage()`, preserve aspect ratio, default to fit-to-region-width and can apply an optional max render height plus horizontal alignment.
 - Font files must exist, be readable and match the currently supported TrueType `.ttf` subset.
 - Image files must exist, be readable and match the currently supported format subset.
+- PNG images with interlaced rows, an alpha channel or `tRNS` transparency are decoded and need the `zlib` extension; other PNG images are handed to PDF unchanged.
+- Animated PNGs fail clearly with `UnsupportedImageException`, malformed PNG data fails clearly with `InvalidImageException`.
 
 ## Likely Future Directions
 
