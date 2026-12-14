@@ -56,6 +56,8 @@ Explicitly out of scope today:
 
 ## Installation
 
+Requires PHP 8.3+ with the `mbstring` and `zlib` extensions.
+
 For local development or evaluation from a checkout:
 
 ```bash
@@ -660,6 +662,21 @@ Run the full QA suite:
 
 ```bash
 composer qa
+```
+
+## Docker
+
+`compose.yml` provides the supported PHP versions with the required extensions and Composer:
+
+```bash
+docker compose run --rm php83 composer test
+docker compose run --rm php84 composer qa
+```
+
+Resolve the lock file through `php83`, because a resolution made on a newer PHP can pin packages that do not install on PHP 8.3:
+
+```bash
+docker compose run --rm php83 composer update
 ```
 
 ## Documentation

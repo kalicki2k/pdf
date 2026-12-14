@@ -14,6 +14,12 @@ php examples/hello_world.php
 
 The example writes `examples/hello_world.pdf`.
 
+## Docker
+
+`compose.yml` provides `php83` and `php84` with the required extensions and Composer, for example `docker compose run --rm php83 composer test`.
+
+Run `composer update` through `php83`, never on a newer PHP: the lock file has to install on PHP 8.3, which is what the CI matrix checks.
+
 ## Contribution Expectations
 
 - Use PHP 8.3+ features deliberately and keep `declare(strict_types=1);` everywhere.

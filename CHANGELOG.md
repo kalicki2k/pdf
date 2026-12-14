@@ -35,9 +35,12 @@ The project uses a simple changelog with explicit alpha scope notes instead of r
 - Underline and strikethrough via `TextOptions` and `TextBlockOptions`, drawn as rules from the font metrics across the whole run
 - Character spacing via `TextOptions` and `TextBlockOptions`, included in measurement and line breaking
 - Vertical font metrics via `Document::fontMetrics(...)` with ascent, descent, line gap, cap height, x-height and underline/strikethrough values per em
+- Docker Compose services `php83` and `php84` with Composer and the required extensions for local QA
+- Declared requirements for the `mbstring` and `zlib` extensions
 
 ### Fixed
 
+- The lock file installs again on PHP 8.3; the symfony packages stay on 7.4 instead of 8.0
 - Empty text no longer makes `Document::output()` fail with a missing `/ToUnicode` mapping when no other text uses the same font
 - Glyph tables of fonts with a `cmap` format 4 subtable are built from the segments instead of probing all 65536 code points, which cuts a typical font registration from about 165 ms to below 1 ms
 
