@@ -24,6 +24,24 @@ final class TrueTypeFontReaderTest extends TestCase
         'underlineThickness' => 40,
     ];
 
+    /**
+     * A font of 1000 units per em whose three sets of line metrics differ: the typographic ones in its `OS/2`
+     * table, those of its `hhea` table and its Windows ones.
+     */
+    private const array LINES = [
+        'ascent' => 750,
+        'descent' => -250,
+        'lineGap' => 200,
+        'capHeight' => 700,
+        'xHeight' => 500,
+        'strikeoutPosition' => 250,
+        'strikeoutThickness' => 40,
+        'underlinePosition' => -100,
+        'underlineThickness' => 40,
+        'hhea' => ['ascent' => 900, 'descent' => -200, 'lineGap' => 0],
+        'win' => ['ascent' => 950, 'descent' => 250],
+    ];
+
     protected function tearDown(): void
     {
         TrueTypeFixture::removeWrittenFiles();
@@ -36,12 +54,81 @@ final class TrueTypeFontReaderTest extends TestCase
         self::assertSame(800, $font->ascent);
         self::assertSame(-200, $font->descent);
         self::assertSame(49, $font->lineGap);
+        self::assertSame(['ascent' => 800, 'descent' => -200, 'lineGap' => 49], $font->typoLineMetrics);
+        self::assertSame(['ascent' => 488, 'descent' => -122, 'lineGap' => 0], $font->winLineMetrics);
         self::assertSame(714, $font->capHeight);
         self::assertSame(516, $font->xHeight);
         self::assertSame(-88, $font->underlinePosition);
         self::assertSame(20, $font->underlineThickness);
         self::assertSame(250, $font->strikeoutPosition);
         self::assertSame(29, $font->strikeoutThickness);
+    }
+
+    public function testALayoutEngineGivesAFontTheLineMetricsOfItsHheaTable(): void
+    {
+        $font = TrueTypeFontReader::fromPath(TrueTypeFixture::write('lines', [0x41 => 1], [500], 1000, [4], self::LINES));
+
+        self::assertSame(900, $font->ascent);
+        self::assertSame(-200, $font->descent);
+        self::assertSame(0, $font->lineGap);
+    }
+
+    public function testAFontThatAsksForItsTypographicLineMetricsGetsThem(): void
+    {
+        $font = TrueTypeFontReader::fromPath(TrueTypeFixture::write('typo', [0x41 => 1], [500], 1000, [4], self::LINES + ['useTypoMetrics' => true]));
+
+        self::assertSame(750, $font->ascent);
+        self::assertSame(-250, $font->descent);
+        self::assertSame(200, $font->lineGap);
+    }
+
+    public function testAFontWhoseHheaTableNamesNoLineGetsItsWindowsLineMetrics(): void
+    {
+        $font = TrueTypeFontReader::fromPath(TrueTypeFixture::write(
+            'win',
+            [0x41 => 1],
+            [500],
+            1000,
+            [4],
+            ['hhea' => ['ascent' => 0, 'descent' => 0, 'lineGap' => 0]] + self::LINES
+        ));
+
+        self::assertSame(950, $font->ascent);
+        self::assertSame(-250, $font->descent);
+        self::assertSame(0, $font->lineGap);
+    }
+
+    public function testASetOfLineMetricsThatNamesNoLineDoesNotCount(): void
+    {
+        // The font asks for its typographic line metrics, which name no ascent and no descent.
+        $font = TrueTypeFontReader::fromPath(TrueTypeFixture::write(
+            'empty',
+            [0x41 => 1],
+            [500],
+            1000,
+            [4],
+            ['ascent' => 0, 'descent' => 0, 'useTypoMetrics' => true] + self::LINES
+        ));
+
+        self::assertSame(900, $font->ascent);
+        self::assertSame(-200, $font->descent);
+    }
+
+    public function testTheThreeSetsOfLineMetricsAreRead(): void
+    {
+        $font = TrueTypeFontReader::fromPath(TrueTypeFixture::write('sets', [0x41 => 1], [500], 1000, [4], self::LINES));
+
+        self::assertSame(['ascent' => 900, 'descent' => -200, 'lineGap' => 0], $font->hheaLineMetrics);
+        self::assertSame(['ascent' => 750, 'descent' => -250, 'lineGap' => 200], $font->typoLineMetrics);
+
+        // The Windows values name no line gap, and their descent is a distance below the baseline.
+        self::assertSame(['ascent' => 950, 'descent' => -250, 'lineGap' => 0], $font->winLineMetrics);
+
+        $bare = TrueTypeFontReader::fromPath(TrueTypeFixture::write('bare-lines', [0x41 => 1], [500]));
+
+        self::assertSame(['ascent' => 800, 'descent' => -200, 'lineGap' => 0], $bare->hheaLineMetrics);
+        self::assertNull($bare->typoLineMetrics);
+        self::assertNull($bare->winLineMetrics);
     }
 
     public function testSynthesizesDecorationMetricsWhenTheFontDeclaresNone(): void

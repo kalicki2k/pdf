@@ -23,7 +23,7 @@ Supported today:
 - ordered fallback fonts registered through `Document::registerFallbackFont(...)`; every character the selected font lacks is taken from the first fallback font that has it
 - text width measurement including fallback fonts and character spacing
 - underline, strikethrough and character spacing through `TextOptions` and `TextBlockOptions`
-- vertical font metrics (ascent, descent, line gap and more) through `Document::fontMetrics(...)`
+- vertical font metrics (ascent, descent, line gap and more) through `Document::fontMetrics(...)`, with the line metrics a layout engine gives a font and all three sets a font carries readable
 - automatic `/ToUnicode` CMaps for the current supported text scope
 - automatic glyph-usage-based subsetting for embedded TrueType fonts
 - fixed-width text blocks with deterministic wrapping and left, center or right alignment
@@ -359,8 +359,11 @@ Supported today:
 - the same controls on `TextBlockOptions`, so text blocks, table cells, page numbering and TOC entries use them for wrapping and rendering
 - decorations are filled rules in the text color that span the whole run, including characters from fallback fonts
 - `Document::fontMetrics(?Font $font = null): FontMetrics` exposes ascent, descent, line gap, cap height, x-height and the underline and strikethrough position and thickness per em; multiply by the font size in points
+- `FontMetrics::hheaLineMetrics()`, `FontMetrics::typoLineMetrics()` and `FontMetrics::winLineMetrics()` expose the three sets of line metrics a font carries as `LineMetrics` values; the built-in Helvetica has none
 
-Positions come from the font tables (`post`, `OS/2`); values a font does not declare are synthesized the way font engines do it.
+A font carries its ascent, descent and line gap three times: in its `hhea` table, as the typographic values of its `OS/2` table, and as the Windows values of that table. A flag in `OS/2`, `USE_TYPO_METRICS`, says which set counts for the font. `Document::fontMetrics()` and the font descriptor of the PDF give the set the font asks for, otherwise the one of `hhea`, and where `hhea` names no ascent and no descent, the Windows ones. That is the rule HarfBuzz follows, so text gets the lines a layout engine gives it. A set that names neither an ascent nor a descent does not count.
+
+The positions of underline and strikethrough come from the font tables (`post`, `OS/2`); values a font does not declare are synthesized the way font engines do it. All values are those of the tables, which describe the default instance of a variable font.
 
 ## Color And Fill Scope
 

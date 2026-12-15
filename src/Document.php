@@ -503,8 +503,21 @@ final class Document
             $metrics->underlinePosition() / 1000,
             $metrics->underlineThickness() / 1000,
             $metrics->strikeoutPosition() / 1000,
-            $metrics->strikeoutThickness() / 1000
+            $metrics->strikeoutThickness() / 1000,
+            self::lineMetrics($metrics->hheaLineMetrics()),
+            self::lineMetrics($metrics->typoLineMetrics()),
+            self::lineMetrics($metrics->winLineMetrics())
         );
+    }
+
+    /**
+     * @param null|array{ascent:int, descent:int, lineGap:int} $values per 1000 em
+     */
+    private static function lineMetrics(?array $values): ?LineMetrics
+    {
+        return $values === null
+            ? null
+            : new LineMetrics($values['ascent'] / 1000, $values['descent'] / 1000, $values['lineGap'] / 1000);
     }
 
     /**

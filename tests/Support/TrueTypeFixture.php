@@ -18,12 +18,14 @@ final class TrueTypeFixture
     private static array $writtenFiles = [];
 
     /**
-     * The vertical values are font units. Without them the font has no `OS/2` and `post` table.
+     * The vertical values are font units and go into the `OS/2` and `post` tables; without them the font has
+     * neither. They also go into the `hhea` table and the Windows fields of `OS/2` unless `hhea` and `win`
+     * name others.
      *
      * @param array<int, int> $glyphIdByCodePoint
      * @param list<int> $advanceWidths
      * @param list<int> $cmapFormats
-     * @param null|array{ascent:int, descent:int, lineGap:int, capHeight:int, xHeight:int, strikeoutPosition:int, strikeoutThickness:int, underlinePosition:int, underlineThickness:int} $vertical
+     * @param null|array{ascent:int, descent:int, lineGap:int, capHeight:int, xHeight:int, strikeoutPosition:int, strikeoutThickness:int, underlinePosition:int, underlineThickness:int, useTypoMetrics?:bool, hhea?:array{ascent:int, descent:int, lineGap:int}, win?:array{ascent:int, descent:int}} $vertical
      * @param array<string, string> $extraTables further tables by tag, such as GSUB, GPOS, GDEF or `kern`
      */
     public static function build(
@@ -35,10 +37,11 @@ final class TrueTypeFixture
         array $extraTables = []
     ): string {
         $numGlyphs = count($advanceWidths);
+        $hheaLine = $vertical['hhea'] ?? $vertical ?? [];
         $hhea = self::packUInt32(0x00010000)
-            . self::packInt16($vertical['ascent'] ?? 800)
-            . self::packInt16($vertical['descent'] ?? -200)
-            . self::packInt16($vertical['lineGap'] ?? 0)
+            . self::packInt16($hheaLine['ascent'] ?? 800)
+            . self::packInt16($hheaLine['descent'] ?? -200)
+            . self::packInt16($hheaLine['lineGap'] ?? 0)
             . str_repeat("\0", 24)
             . self::packUInt16($numGlyphs);
 
@@ -69,7 +72,7 @@ final class TrueTypeFixture
      * @param array<int, int> $glyphIdByCodePoint
      * @param list<int> $advanceWidths
      * @param list<int> $cmapFormats
-     * @param null|array{ascent:int, descent:int, lineGap:int, capHeight:int, xHeight:int, strikeoutPosition:int, strikeoutThickness:int, underlinePosition:int, underlineThickness:int} $vertical
+     * @param null|array{ascent:int, descent:int, lineGap:int, capHeight:int, xHeight:int, strikeoutPosition:int, strikeoutThickness:int, underlinePosition:int, underlineThickness:int, useTypoMetrics?:bool, hhea?:array{ascent:int, descent:int, lineGap:int}, win?:array{ascent:int, descent:int}} $vertical
      * @param array<string, string> $extraTables further tables by tag, such as GSUB, GPOS, GDEF or `kern`
      */
     public static function write(
@@ -122,11 +125,12 @@ final class TrueTypeFixture
     }
 
     /**
-     * @param array{ascent:int, descent:int, lineGap:int, capHeight:int, xHeight:int, strikeoutPosition:int, strikeoutThickness:int, underlinePosition:int, underlineThickness:int} $vertical
+     * @param array{ascent:int, descent:int, lineGap:int, capHeight:int, xHeight:int, strikeoutPosition:int, strikeoutThickness:int, useTypoMetrics?:bool, win?:array{ascent:int, descent:int}} $vertical
      */
     private static function buildOs2Table(array $vertical): string
     {
         $sharedMetrics = self::packUInt16(650) . self::packUInt16(600) . self::packInt16(0);
+        $win = $vertical['win'] ?? ['ascent' => 1000, 'descent' => 250];
 
         return self::packUInt16(4)
             . self::packInt16(500)
@@ -141,14 +145,14 @@ final class TrueTypeFixture
             . self::packUInt16($vertical['strikeoutPosition'])
             . self::packInt16(0)
             . str_repeat("\0", 30)
-            . self::packUInt16(0)
+            . self::packUInt16(($vertical['useTypoMetrics'] ?? false) ? 0x80 : 0)
             . self::packUInt16(0x0020)
             . self::packUInt16(0xFFFF)
             . self::packInt16($vertical['ascent'])
             . self::packInt16($vertical['descent'])
             . self::packInt16($vertical['lineGap'])
-            . self::packUInt16(1000)
-            . self::packUInt16(250)
+            . self::packUInt16($win['ascent'])
+            . self::packUInt16($win['descent'])
             . self::packUInt32(1)
             . self::packUInt32(0)
             . self::packInt16($vertical['xHeight'])

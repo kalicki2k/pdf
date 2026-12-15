@@ -43,6 +43,11 @@ The project uses a simple changelog with explicit alpha scope notes instead of r
 - `tools/generate-unicode-normalization.php`, which writes the Unicode tables of the library from the files of one Unicode version; the tables are of Unicode 18.0.0 and subject to the Unicode License in `LICENSE-UNICODE.txt`
 - `/ToUnicode` mappings for a character that a font takes apart into several glyphs: it keeps its first glyph where it can, and its glyphs stand for their own characters where another character claims that glyph, so copy and search find "Dž" for ǅ
 - Text with kerning or shifted glyphs is written with `TJ` instead of `Tj`, and `/W` carries the width of every glyph that is drawn
+- `LineMetrics` and `FontMetrics::hheaLineMetrics()`, `FontMetrics::typoLineMetrics()` and `FontMetrics::winLineMetrics()`, which expose the three sets of line metrics a font carries per em
+
+### Changed
+
+- The ascent, descent and line gap of an embedded font are the set the font asks for by its `USE_TYPO_METRICS` flag, otherwise those of its `hhea` table, and where `hhea` names no ascent and no descent, the Windows ones, as HarfBuzz gives them. Before, the typographic values of `OS/2` were taken regardless of the flag, which gave fonts such as Roboto, Lato, Liberation Sans and DejaVu Sans lines of another height than a layout engine gives them. The font descriptor of the PDF carries the same values.
 
 ### Fixed
 

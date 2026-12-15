@@ -15,7 +15,7 @@ This document describes the current release scope without roadmap promises.
 - Normalisation of text the way a shaping engine does it: characters a font lacks by their parts, decomposed input as composed glyphs, syllables of Hangul from their jamo, and default-ignorable characters such as the soft hyphen without a glyph
 - Ordered fallback fonts via `Document::registerFallbackFont()`; every character the selected font lacks is taken from the first fallback font that has it
 - Underline, strikethrough and character spacing via `TextOptions` and `TextBlockOptions`
-- Vertical font metrics via `Document::fontMetrics()`
+- Vertical font metrics via `Document::fontMetrics()`: the line metrics a font asks for by its `USE_TYPO_METRICS` flag, otherwise those of its `hhea` table, and all three sets it carries readable as `LineMetrics`
 - Text width measurement via `Document::measureTextWidth()`
 - Automatic `/ToUnicode` CMaps for the current supported Helvetica and embedded-TrueType text paths
 - Automatic glyph-usage-based subsetting for embedded TrueType fonts
@@ -127,6 +127,7 @@ This document describes the current release scope without roadmap promises.
 - Mixed-content flow reuses the existing text fragment path, the existing table fragment path, the existing image drawing path and explicit spacer blocks while consuming blocks vertically from the current top edge.
 - Mixed-content image blocks are atomic, reuse `Page::drawImage()`, preserve aspect ratio, default to fit-to-region-width and can apply an optional max render height plus horizontal alignment.
 - Font files must exist, be readable and match the currently supported TrueType `.ttf` subset.
+- The ascent, descent and line gap of a font are the set it asks for by the `USE_TYPO_METRICS` flag of its `OS/2` table, otherwise those of its `hhea` table, and where `hhea` names no ascent and no descent, the Windows ones of `OS/2`; a set that names neither does not count.
 - Image files must exist, be readable and match the currently supported format subset.
 - PNG images with interlaced rows, an alpha channel or `tRNS` transparency are decoded and need the `zlib` extension; other PNG images are handed to PDF unchanged.
 - Animated PNGs fail clearly with `UnsupportedImageException`, malformed PNG data fails clearly with `InvalidImageException`.

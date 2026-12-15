@@ -12,6 +12,9 @@ final readonly class TrueTypeFontAsset
      * @param array{0:int,1:int,2:int,3:int} $fontBBox
      * @param list<int> $widthsByGlyphId
      * @param array<int, int> $glyphIdByCodePoint
+     * @param null|array{ascent:int, descent:int, lineGap:int} $hheaLineMetrics the line metrics of the `hhea` table, per 1000 em
+     * @param null|array{ascent:int, descent:int, lineGap:int} $typoLineMetrics the line metrics the font declares for typography in its `OS/2` table
+     * @param null|array{ascent:int, descent:int, lineGap:int} $winLineMetrics the line metrics the font declares for Windows in its `OS/2` table
      * @param null|TrueTypeFontAsset $shapingSource the font a subset was built from, whose layout tables shape the text
      * @param array<int, int> $subsetGlyphIdByOriginalGlyphId
      */
@@ -25,6 +28,9 @@ final readonly class TrueTypeFontAsset
         public int $descent,
         public int $capHeight,
         public int $lineGap,
+        public ?array $hheaLineMetrics,
+        public ?array $typoLineMetrics,
+        public ?array $winLineMetrics,
         public ?int $xHeight,
         public int $underlinePosition,
         public int $underlineThickness,

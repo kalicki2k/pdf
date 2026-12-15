@@ -38,7 +38,10 @@ final class FontMetricsResolver
             $embeddedFont->underlinePosition,
             $embeddedFont->underlineThickness,
             $embeddedFont->strikeoutPosition,
-            $embeddedFont->strikeoutThickness
+            $embeddedFont->strikeoutThickness,
+            $embeddedFont->hheaLineMetrics,
+            $embeddedFont->typoLineMetrics,
+            $embeddedFont->winLineMetrics
         );
     }
 }

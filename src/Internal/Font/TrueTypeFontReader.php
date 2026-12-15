@@ -72,9 +72,23 @@ final class TrueTypeFontReader
             $flags |= 64;
         }
 
-        $ascent = $this->scaleMetric($os2['ascender'] ?? $hhea['ascent'], $unitsPerEm);
-        $descent = $this->scaleMetric($os2['descender'] ?? $hhea['descent'], $unitsPerEm);
-        $capHeight = $this->scaleMetric($os2['capHeight'] ?? ($os2['ascender'] ?? $hhea['ascent']), $unitsPerEm);
+        $hheaLine = [
+            'ascent' => $this->scaleMetric($hhea['ascent'], $unitsPerEm),
+            'descent' => $this->scaleMetric($hhea['descent'], $unitsPerEm),
+            'lineGap' => $this->scaleMetric($hhea['lineGap'], $unitsPerEm),
+        ];
+        $typoLine = $os2 === null ? null : [
+            'ascent' => $this->scaleMetric($os2['typoAscent'], $unitsPerEm),
+            'descent' => $this->scaleMetric($os2['typoDescent'], $unitsPerEm),
+            'lineGap' => $this->scaleMetric($os2['typoLineGap'], $unitsPerEm),
+        ];
+        $winLine = $os2 === null ? null : [
+            'ascent' => $this->scaleMetric($os2['winAscent'], $unitsPerEm),
+            'descent' => -$this->scaleMetric($os2['winDescent'], $unitsPerEm),
+            'lineGap' => 0,
+        ];
+        $line = self::lineMetrics($hheaLine, $typoLine, $winLine, $os2['useTypoMetrics'] ?? false);
+        $capHeight = isset($os2['capHeight']) ? $this->scaleMetric($os2['capHeight'], $unitsPerEm) : ($typoLine ?? $hheaLine)['ascent'];
         $fontBBox = [
             $this->scaleMetric($head['xMin'], $unitsPerEm),
             $this->scaleMetric($head['yMin'], $unitsPerEm),
@@ -102,10 +116,13 @@ final class TrueTypeFontReader
             data: $data,
             postScriptName: $postScriptName,
             fontBBox: $fontBBox,
-            ascent: $ascent,
-            descent: $descent,
+            ascent: $line['ascent'],
+            descent: $line['descent'],
             capHeight: $capHeight,
-            lineGap: $this->scaleMetric($os2['lineGap'] ?? $hhea['lineGap'], $unitsPerEm),
+            lineGap: $line['lineGap'],
+            hheaLineMetrics: $hheaLine,
+            typoLineMetrics: $typoLine,
+            winLineMetrics: $winLine,
             xHeight: $xHeight,
             underlinePosition: $underlinePosition,
             underlineThickness: $underlineThickness,
@@ -339,12 +356,12 @@ final class TrueTypeFontReader
     /**
      * @param array<string, array{offset:int, length:int}> $tables
      *
-     * @return array{weightClass?:int, strikeoutSize?:int, strikeoutPosition?:int, ascender?:int, descender?:int, lineGap?:int, xHeight?:int, capHeight?:int}
+     * @return null|array{weightClass:int, strikeoutSize:int, strikeoutPosition:int, useTypoMetrics:bool, typoAscent:int, typoDescent:int, typoLineGap:int, winAscent:int, winDescent:int, xHeight?:int, capHeight?:int} null when the font has no `OS/2` table
      */
-    private function readOs2Table(string $data, array $tables): array
+    private function readOs2Table(string $data, array $tables): ?array
     {
         if (!isset($tables['OS/2'])) {
-            return [];
+            return null;
         }
 
         $table = $tables['OS/2'];
@@ -355,9 +372,13 @@ final class TrueTypeFontReader
             'weightClass' => $this->readUInt16($data, $offset + 4),
             'strikeoutSize' => $this->readUInt16($data, $offset + 26),
             'strikeoutPosition' => $this->readUInt16($data, $offset + 28),
-            'ascender' => $this->readInt16($data, $offset + 68),
-            'descender' => $this->readInt16($data, $offset + 70),
-            'lineGap' => $this->readInt16($data, $offset + 72),
+            // Bit 7 of the selection flags asks for the line metrics of this table.
+            'useTypoMetrics' => ($this->readUInt16($data, $offset + 62) & 0x80) !== 0,
+            'typoAscent' => $this->readInt16($data, $offset + 68),
+            'typoDescent' => $this->readInt16($data, $offset + 70),
+            'typoLineGap' => $this->readInt16($data, $offset + 72),
+            'winAscent' => $this->readUInt16($data, $offset + 74),
+            'winDescent' => $this->readUInt16($data, $offset + 76),
         ];
 
         if ($version >= 2 && $length >= 90) {
@@ -366,6 +387,28 @@ final class TrueTypeFontReader
         }
 
         return $values;
+    }
+
+    /**
+     * The line metrics that count for a font, as layout engines give them: those that the font selects by its
+     * `USE_TYPO_METRICS` flag, otherwise those of its `hhea` table, and where `hhea` names neither an ascent
+     * nor a descent, the ones it declares for Windows. A set that names neither does not count.
+     *
+     * @param array{ascent:int, descent:int, lineGap:int} $hhea
+     * @param null|array{ascent:int, descent:int, lineGap:int} $typo
+     * @param null|array{ascent:int, descent:int, lineGap:int} $win
+     *
+     * @return array{ascent:int, descent:int, lineGap:int}
+     */
+    private static function lineMetrics(array $hhea, ?array $typo, ?array $win, bool $useTypo): array
+    {
+        foreach ($useTypo ? [$typo, $hhea, $win] : [$hhea, $win] as $set) {
+            if ($set !== null && ($set['ascent'] !== 0 || $set['descent'] !== 0)) {
+                return $set;
+            }
+        }
+
+        return $hhea;
     }
 
     /**
