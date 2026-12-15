@@ -6,8 +6,18 @@ The project uses a simple changelog with explicit alpha scope notes instead of r
 
 ## [Unreleased]
 
+## [0.1.0-alpha1] - 2026-12-15
+
 ### Added
 
+- Deterministic PDF writer with catalog, pages tree, cross-reference table, trailer and `%%EOF`
+- Multi-page documents with explicit `PageSize` support and A4 as the default
+- Fixed-position text rendering with built-in Helvetica
+- Basic stroked vector drawing with lines and rectangles
+- JPEG image embedding as PDF image XObjects
+- Optional PDF `/Info` metadata via `setTitle()`, `setAuthor()`, `setSubject()` and `setKeywords()`
+- Domain-specific exceptions for validation, image failures, document state and write failures
+- PHPUnit unit and integration coverage plus a simple example script
 - Embedded TrueType font registration with deterministic document-level reuse
 - Text width measurement for built-in Helvetica and registered embedded TrueType fonts
 - Fixed-width text blocks with deterministic wrapping and left, center and right alignment
@@ -56,38 +66,15 @@ The project uses a simple changelog with explicit alpha scope notes instead of r
 - Glyph tables of fonts with a `cmap` format 4 subtable are built from the segments instead of probing all 65536 code points, which cuts a typical font registration from about 165 ms to below 1 ms
 - A soft hyphen no longer shows the hyphen glyph of a font in the middle of a word
 
+### Supported in This Alpha
+
+- PHP 8.3 and 8.4
+- Deterministic output where reasonable for fixture-based tests
+
 ### Still Explicitly Not Included
 
+- HTML or CSS rendering
 - General automatic page-break management beyond the current single-block flow helper, justification or rich-text layout
 - Transparency, gradients, CMYK, ICC profiles or general path styling
 - Script-specific shaping, bidirectional text, the attachment of marks by `GPOS`, variable font instances or color emoji fonts
 - Arbitrary PDF editing, selective external page-range import, forms, signatures or standards layers
-
-## [0.1.0-alpha1] - 2026-04-17
-
-### Added
-
-- Deterministic PDF writer with catalog, pages tree, cross-reference table, trailer and `%%EOF`
-- Multi-page documents with explicit `PageSize` support and A4 as the default
-- Fixed-position text rendering with built-in Helvetica
-- Basic stroked vector drawing with lines and rectangles
-- JPEG image embedding as PDF image XObjects
-- PNG image embedding for a narrow supported subset
-- Optional PDF `/Info` metadata via `setTitle()`, `setAuthor()`, `setSubject()` and `setKeywords()`
-- Domain-specific exceptions for validation, image failures, document state and write failures
-- PHPUnit unit and integration coverage plus a simple example script
-
-### Supported in This Alpha
-
-- PHP 8.3 and 8.4
-- Blank pages, text, stroked vector primitives, JPEG, narrow PNG subset and `/Info` metadata
-- Deterministic output where reasonable for fixture-based tests
-
-### Explicitly Not Included
-
-- HTML or CSS rendering
-- PDF import, merge, split or stamping
-- Embedded fonts, Unicode shaping or text measurement
-- Fill operations, colors, transforms or clipping
-- PNG transparency, palette PNG or interlaced PNG
-- Forms, signatures, encryption, PDF/A or PDF/UA
