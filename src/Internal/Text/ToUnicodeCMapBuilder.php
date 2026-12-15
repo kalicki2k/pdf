@@ -13,7 +13,10 @@ final class ToUnicodeCMapBuilder
      */
     public function build(FontTextUsage $usage): string
     {
-        $mappings = $usage->codePointByCodeUnit();
+        $mappings = array_filter(
+            $usage->codePointsByCodeUnit(),
+            static fn (array $codePoints): bool => $codePoints !== []
+        );
 
         if ($mappings === []) {
             throw new InvalidDocumentException('A used font cannot provide a ToUnicode mapping for the current text scope.');
@@ -39,8 +42,13 @@ final class ToUnicodeCMapBuilder
         foreach (array_chunk($mappings, 100, true) as $chunk) {
             $cmap .= sprintf("%d beginbfchar\n", count($chunk));
 
-            foreach ($chunk as $byte => $codePoint) {
-                $cmap .= sprintf("<%0{$hexWidth}X> <%s>\n", $byte, $this->unicodeHex($codePoint));
+            foreach ($chunk as $codeUnit => $codePoints) {
+                // A glyph can stand for several characters, such as a ligature, whose UTF-16 sequences are joined.
+                $cmap .= sprintf(
+                    "<%0{$hexWidth}X> <%s>\n",
+                    $codeUnit,
+                    implode('', array_map($this->unicodeHex(...), $codePoints))
+                );
             }
 
             $cmap .= "endbfchar\n";

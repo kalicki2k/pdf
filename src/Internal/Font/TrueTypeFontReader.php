@@ -593,6 +593,6 @@ final class TrueTypeFontReader
 
     private function scaleMetric(int $value, int $unitsPerEm): int
     {
-        return (int) round(($value * 1000) / $unitsPerEm);
+        return FontUnits::toThousandths($value, $unitsPerEm);
     }
 }

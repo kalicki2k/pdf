@@ -12,6 +12,7 @@ use Kalle\Pdf\Internal\Text\FontReference;
 use Kalle\Pdf\Internal\Text\TextEncoder;
 use Kalle\Pdf\Internal\Text\TextRun;
 use Kalle\Pdf\Tests\Support\TrueTypeFixture;
+use LogicException;
 use PHPUnit\Framework\TestCase;
 
 final class TrueTypeSubsetBuilderTest extends TestCase
@@ -80,6 +81,39 @@ final class TrueTypeSubsetBuilderTest extends TestCase
         self::assertSame($font->underlinePosition, $subset->underlinePosition);
         self::assertSame($font->strikeoutPosition, $subset->strikeoutPosition);
         self::assertSame($font->xHeight, $subset->xHeight);
+    }
+
+    public function testSubsetTakesAGlyphOnceForEveryCharacterItShowsAndAddsTheGlyphsOfShaping(): void
+    {
+        $font = TrueTypeFontReader::fromPath(TrueTypeFixture::write('shaped', [0x41 => 7, 0x66 => 1, 0x69 => 2], self::WIDTHS));
+
+        // Both characters of a ligature are shown by glyph 9, which the subset takes once; glyph 5 is drawn for
+        // no character of its own, such as the accent of a character the font lacks.
+        $subset = (new TrueTypeSubsetBuilder())->build($font, [0x66 => 9, 0x69 => 9, 0x41 => 7], [5]);
+
+        self::assertSame([0x41 => 1, 0x66 => 2, 0x69 => 2], $subset->glyphIdByCodePoint);
+        self::assertSame([500, 600, 700, 550], $subset->widthsByGlyphId);
+        self::assertSame($font, $subset->shapingFont());
+        self::assertSame(1, $subset->glyphIdForShapedGlyph(7));
+        self::assertSame(2, $subset->glyphIdForShapedGlyph(9));
+        self::assertSame(3, $subset->glyphIdForShapedGlyph(5));
+
+        // A glyph of the source font that the subset lacks has no translation.
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Glyph 6 of font');
+
+        $subset->glyphIdForShapedGlyph(6);
+    }
+
+    public function testACharacterTheFontLacksStaysWithoutAGlyphInTheSubset(): void
+    {
+        // Glyph 0 is part of every subset and is not taken a second time for a character that maps to it.
+        $font = TrueTypeFontReader::fromPath(TrueTypeFixture::write('missing', [0x41 => 7], self::WIDTHS));
+
+        $subset = (new TrueTypeSubsetBuilder())->build($font, [0xE9 => 0, 0x41 => 7]);
+
+        self::assertSame([0x41 => 1, 0xE9 => 0], $subset->glyphIdByCodePoint);
+        self::assertSame([500, 600], $subset->widthsByGlyphId);
     }
 
     private static function table(string $data, string $tag): string

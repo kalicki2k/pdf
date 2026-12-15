@@ -24,13 +24,15 @@ final class TrueTypeFixture
      * @param list<int> $advanceWidths
      * @param list<int> $cmapFormats
      * @param null|array{ascent:int, descent:int, lineGap:int, capHeight:int, xHeight:int, strikeoutPosition:int, strikeoutThickness:int, underlinePosition:int, underlineThickness:int} $vertical
+     * @param array<string, string> $extraTables further tables by tag, such as GSUB, GPOS, GDEF or `kern`
      */
     public static function build(
         array $glyphIdByCodePoint,
         array $advanceWidths,
         int $unitsPerEm = 1000,
         array $cmapFormats = [4],
-        ?array $vertical = null
+        ?array $vertical = null,
+        array $extraTables = []
     ): string {
         $numGlyphs = count($advanceWidths);
         $hhea = self::packUInt32(0x00010000)
@@ -58,7 +60,7 @@ final class TrueTypeFixture
             $tables['post'] = self::buildPostTable($vertical);
         }
 
-        return self::assembleSfnt($tables);
+        return self::assembleSfnt($tables + $extraTables);
     }
 
     /**
@@ -68,6 +70,7 @@ final class TrueTypeFixture
      * @param list<int> $advanceWidths
      * @param list<int> $cmapFormats
      * @param null|array{ascent:int, descent:int, lineGap:int, capHeight:int, xHeight:int, strikeoutPosition:int, strikeoutThickness:int, underlinePosition:int, underlineThickness:int} $vertical
+     * @param array<string, string> $extraTables further tables by tag, such as GSUB, GPOS, GDEF or `kern`
      */
     public static function write(
         string $fileName,
@@ -75,11 +78,12 @@ final class TrueTypeFixture
         array $advanceWidths,
         int $unitsPerEm = 1000,
         array $cmapFormats = [4],
-        ?array $vertical = null
+        ?array $vertical = null,
+        array $extraTables = []
     ): string {
         $path = sys_get_temp_dir() . '/' . uniqid('kalle-font-', true) . '-' . $fileName . '.ttf';
 
-        if (file_put_contents($path, self::build($glyphIdByCodePoint, $advanceWidths, $unitsPerEm, $cmapFormats, $vertical)) === false) {
+        if (file_put_contents($path, self::build($glyphIdByCodePoint, $advanceWidths, $unitsPerEm, $cmapFormats, $vertical, $extraTables)) === false) {
             throw new RuntimeException(sprintf('Unable to write the temporary font file "%s".', $path));
         }
 

@@ -106,15 +106,58 @@ final class ContentStreamBuilder
         );
     }
 
+    /**
+     * Glyphs that follow their advance widths are shown as one string. Otherwise a text array with numbers
+     * moves the pen between the strings: kerning tightens a gap, a placement shifts a glyph alone. The numbers
+     * are thousandths of the font size, which are the units of the adjustments, and are subtracted from the
+     * pen position, which is why they carry the opposite sign.
+     */
     public function showEncodedText(EncodedText $encodedText): void
     {
-        if ($encodedText->isHexEncoded()) {
-            $this->lines[] = sprintf('<%s> Tj', strtoupper(bin2hex($encodedText->bytes())));
+        if (!$encodedText->hasAdjustments()) {
+            $this->lines[] = $encodedText->isHexEncoded()
+                ? sprintf('<%s> Tj', strtoupper(bin2hex($encodedText->bytes())))
+                : sprintf('(%s) Tj', PdfLiteralString::escape($encodedText->bytes()));
 
             return;
         }
 
-        $this->lines[] = sprintf('(%s) Tj', PdfLiteralString::escape($encodedText->bytes()));
+        $kerning = $encodedText->kerning();
+        $offsets = $encodedText->offsets();
+        $hexEncoded = $encodedText->isHexEncoded();
+        $byteLength = $encodedText->codeUnitByteLength();
+        $elements = [];
+        $run = '';
+        $previousKerning = 0;
+        $previousOffset = 0;
+
+        foreach ($encodedText->codeUnits() as $index => $codeUnit) {
+            $move = $previousKerning + $offsets[$index] - $previousOffset;
+
+            if ($move !== 0) {
+                if ($run !== '') {
+                    $elements[] = self::string($run, $hexEncoded);
+                    $run = '';
+                }
+
+                $elements[] = (string) -$move;
+            }
+
+            $run .= pack($byteLength === 2 ? 'n' : 'C', $codeUnit);
+            $previousKerning = $kerning[$index];
+            $previousOffset = $offsets[$index];
+        }
+
+        if ($run !== '') {
+            $elements[] = self::string($run, $hexEncoded);
+        }
+
+        // A shifted glyph must not move the text that follows, so the pen returns to the end of the advances.
+        if ($previousOffset !== 0) {
+            $elements[] = (string) $previousOffset;
+        }
+
+        $this->lines[] = sprintf('[%s] TJ', implode(' ', $elements));
     }
 
     public function stroke(): void
@@ -149,5 +192,13 @@ final class ContentStreamBuilder
     private static function formatColorChannel(int $value): string
     {
         return PdfNumber::format(round($value / 255, 4));
+    }
+
+    /**
+     * The glyphs since the last move of the pen, as one string of a text array.
+     */
+    private static function string(string $bytes, bool $hexEncoded): string
+    {
+        return $hexEncoded ? '<' . strtoupper(bin2hex($bytes)) . '>' : '(' . PdfLiteralString::escape($bytes) . ')';
     }
 }

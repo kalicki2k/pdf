@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace Kalle\Pdf\Internal\Font;
 
+use LogicException;
+
 final readonly class TrueTypeFontAsset
 {
     /**
      * @param array{0:int,1:int,2:int,3:int} $fontBBox
      * @param list<int> $widthsByGlyphId
      * @param array<int, int> $glyphIdByCodePoint
+     * @param null|TrueTypeFontAsset $shapingSource the font a subset was built from, whose layout tables shape the text
+     * @param array<int, int> $subsetGlyphIdByOriginalGlyphId
      */
     public function __construct(
         public string $key,
@@ -31,12 +35,22 @@ final readonly class TrueTypeFontAsset
         public int $stemV,
         public int $missingWidth,
         public array $widthsByGlyphId,
-        public array $glyphIdByCodePoint
+        public array $glyphIdByCodePoint,
+        private ?TrueTypeFontAsset $shapingSource = null,
+        private array $subsetGlyphIdByOriginalGlyphId = []
     ) {}
 
     public function supportsCodePoint(int $codePoint): bool
     {
         return isset($this->glyphIdByCodePoint[$codePoint]);
+    }
+
+    /**
+     * Whether the font has a glyph for a character; a missing one maps to glyph 0.
+     */
+    public function hasGlyph(int $codePoint): bool
+    {
+        return $this->glyphIdForCodePoint($codePoint) !== 0;
     }
 
     public function glyphIdForCodePoint(int $codePoint): int
@@ -47,5 +61,32 @@ final readonly class TrueTypeFontAsset
     public function widthForGlyphId(int $glyphId): int
     {
         return $this->widthsByGlyphId[$glyphId] ?? $this->missingWidth;
+    }
+
+    /**
+     * The font whose glyph ids a shaper works with: the font itself, or for a subset the font it was built from.
+     */
+    public function shapingFont(): self
+    {
+        return $this->shapingSource ?? $this;
+    }
+
+    /**
+     * Translates a glyph id that the shaping font produced into the id of this font, which is the same id
+     * unless this font is a subset.
+     */
+    public function glyphIdForShapedGlyph(int $glyphId): int
+    {
+        if ($this->shapingSource === null) {
+            return $glyphId;
+        }
+
+        $subsetGlyphId = $this->subsetGlyphIdByOriginalGlyphId[$glyphId] ?? null;
+
+        if ($subsetGlyphId === null) {
+            throw new LogicException(sprintf('Glyph %d of font "%s" is not part of the embedded subset.', $glyphId, $this->key));
+        }
+
+        return $subsetGlyphId;
     }
 }

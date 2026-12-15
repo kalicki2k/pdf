@@ -10,52 +10,65 @@ use Kalle\Pdf\Exception\UnsupportedFontException;
 final class TrueTypeSubsetBuilder
 {
     /**
-     * @param array<int, int> $originalGlyphIdByCodePoint
+     * @param array<int, int> $originalGlyphIdByCodePoint the glyphs that were drawn for the code points of the text
+     * @param list<int> $additionalOriginalGlyphIds drawn glyphs that no code point of their own maps to, such as ligatures
      */
-    public function build(TrueTypeFontAsset $font, array $originalGlyphIdByCodePoint): TrueTypeFontAsset
-    {
+    public function build(
+        TrueTypeFontAsset $font,
+        array $originalGlyphIdByCodePoint,
+        array $additionalOriginalGlyphIds = []
+    ): TrueTypeFontAsset {
         if ($originalGlyphIdByCodePoint === []) {
             return $font;
         }
 
         ksort($originalGlyphIdByCodePoint);
+        $additionalOriginalGlyphIds = array_values(array_unique($additionalOriginalGlyphIds));
+        sort($additionalOriginalGlyphIds);
         $source = $this->parseSourceFont($font->data);
         $mappedOriginalGlyphIds = array_values($originalGlyphIdByCodePoint);
         $requiredOriginalGlyphIds = $this->collectRequiredGlyphIds(
             $source,
-            array_values(array_unique(array_merge([0], $mappedOriginalGlyphIds)))
+            array_values(array_unique(array_merge([0], $mappedOriginalGlyphIds, $additionalOriginalGlyphIds)))
         );
-        $records = [];
-        $canonicalSubsetGlyphIdByOriginalGlyphId = [0 => 0];
-
-        $records[] = [
-            'originalGlyphId' => 0,
-            'codePoint' => null,
+        $records = [
+            ['originalGlyphId' => 0],
         ];
+        $canonicalSubsetGlyphIdByOriginalGlyphId = [0 => 0];
+        $subsetGlyphIdByCodePoint = [];
 
+        // Several characters may be shown by one glyph, such as both characters of a ligature or a space and a
+        // no-break space; the glyph is taken into the subset once.
         foreach ($originalGlyphIdByCodePoint as $codePoint => $originalGlyphId) {
-            $canonicalSubsetGlyphIdByOriginalGlyphId[$originalGlyphId] ??= count($records);
-            $records[] = [
-                'originalGlyphId' => $originalGlyphId,
-                'codePoint' => $codePoint,
-            ];
+            if (!isset($canonicalSubsetGlyphIdByOriginalGlyphId[$originalGlyphId])) {
+                $canonicalSubsetGlyphIdByOriginalGlyphId[$originalGlyphId] = count($records);
+                $records[] = ['originalGlyphId' => $originalGlyphId];
+            }
+
+            $subsetGlyphIdByCodePoint[$codePoint] = $canonicalSubsetGlyphIdByOriginalGlyphId[$originalGlyphId];
         }
 
+        foreach ($additionalOriginalGlyphIds as $originalGlyphId) {
+            if (isset($canonicalSubsetGlyphIdByOriginalGlyphId[$originalGlyphId])) {
+                continue;
+            }
+
+            $canonicalSubsetGlyphIdByOriginalGlyphId[$originalGlyphId] = count($records);
+            $records[] = ['originalGlyphId' => $originalGlyphId];
+        }
+
+        // The components of composite glyphs are reachable only through the glyphs that reference them.
         $componentOnlyGlyphIds = array_values(array_diff(
             array_keys($requiredOriginalGlyphIds),
-            array_unique(array_column($records, 'originalGlyphId'))
+            array_keys($canonicalSubsetGlyphIdByOriginalGlyphId)
         ));
         sort($componentOnlyGlyphIds);
 
         foreach ($componentOnlyGlyphIds as $originalGlyphId) {
             $canonicalSubsetGlyphIdByOriginalGlyphId[$originalGlyphId] = count($records);
-            $records[] = [
-                'originalGlyphId' => $originalGlyphId,
-                'codePoint' => null,
-            ];
+            $records[] = ['originalGlyphId' => $originalGlyphId];
         }
 
-        $subsetGlyphIdByCodePoint = [];
         $subsetWidthsByGlyphId = [];
         $subsetGlyf = '';
         $subsetLocaOffsets = [0];
@@ -71,10 +84,6 @@ final class TrueTypeSubsetBuilder
             $subsetWidthsByGlyphId[$subsetGlyphId] = $font->widthForGlyphId($originalGlyphId);
             $subsetGlyf .= $glyphData;
             $subsetLocaOffsets[] = strlen($subsetGlyf);
-
-            if ($record['codePoint'] !== null) {
-                $subsetGlyphIdByCodePoint[$record['codePoint']] = $subsetGlyphId;
-            }
         }
 
         $subsetFontData = $this->buildSubsetFontProgram(
@@ -89,7 +98,7 @@ final class TrueTypeSubsetBuilder
             key: $font->key,
             path: $font->path,
             data: $subsetFontData,
-            postScriptName: $this->subsetPostScriptName($font, $originalGlyphIdByCodePoint),
+            postScriptName: $this->subsetPostScriptName($font, $originalGlyphIdByCodePoint, $additionalOriginalGlyphIds),
             fontBBox: $font->fontBBox,
             ascent: $font->ascent,
             descent: $font->descent,
@@ -105,7 +114,9 @@ final class TrueTypeSubsetBuilder
             stemV: $font->stemV,
             missingWidth: $subsetWidthsByGlyphId[0] ?? $font->missingWidth,
             widthsByGlyphId: array_values($subsetWidthsByGlyphId),
-            glyphIdByCodePoint: $subsetGlyphIdByCodePoint
+            glyphIdByCodePoint: $subsetGlyphIdByCodePoint,
+            shapingSource: $font,
+            subsetGlyphIdByOriginalGlyphId: $canonicalSubsetGlyphIdByOriginalGlyphId
         );
     }
 
@@ -194,7 +205,7 @@ final class TrueTypeSubsetBuilder
      *     advanceWidths:list<int>,
      *     leftSideBearings:list<int>
      * } $source
-     * @param list<array{originalGlyphId:int, codePoint:?int}> $records
+     * @param list<array{originalGlyphId:int}> $records
      * @param list<int> $subsetLocaOffsets
      * @param array<int, int> $subsetGlyphIdByCodePoint
      */
@@ -264,7 +275,7 @@ final class TrueTypeSubsetBuilder
      *     advanceWidths:list<int>,
      *     leftSideBearings:list<int>
      * } $source
-     * @param list<array{originalGlyphId:int, codePoint:?int}> $records
+     * @param list<array{originalGlyphId:int}> $records
      */
     private function buildHmtxTable(array $source, array $records): string
     {
@@ -541,10 +552,20 @@ final class TrueTypeSubsetBuilder
 
     /**
      * @param array<int, int> $originalGlyphIdByCodePoint
+     * @param list<int> $additionalOriginalGlyphIds
      */
-    private function subsetPostScriptName(TrueTypeFontAsset $font, array $originalGlyphIdByCodePoint): string
-    {
-        $hash = hash('sha256', $font->key . ':' . json_encode($originalGlyphIdByCodePoint, JSON_THROW_ON_ERROR), true);
+    private function subsetPostScriptName(
+        TrueTypeFontAsset $font,
+        array $originalGlyphIdByCodePoint,
+        array $additionalOriginalGlyphIds
+    ): string {
+        $identity = json_encode($originalGlyphIdByCodePoint, JSON_THROW_ON_ERROR);
+
+        if ($additionalOriginalGlyphIds !== []) {
+            $identity .= ':' . implode(',', $additionalOriginalGlyphIds);
+        }
+
+        $hash = hash('sha256', $font->key . ':' . $identity, true);
         $prefix = '';
 
         for ($index = 0; $index < 6; $index++) {

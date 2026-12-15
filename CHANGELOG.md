@@ -37,18 +37,25 @@ The project uses a simple changelog with explicit alpha scope notes instead of r
 - Vertical font metrics via `Document::fontMetrics(...)` with ascent, descent, line gap, cap height, x-height and underline/strikethrough values per em
 - Docker Compose services `php83` and `php84` with Composer and the required extensions for local QA
 - Declared requirements for the `mbstring` and `zlib` extensions
+- Ligatures, kerning and the other default substitutions and horizontal adjustments of embedded TrueType fonts, read from their `GSUB` and `GPOS` tables in plain PHP, and from the legacy `kern` table where a font carries its kerning there; fixed text, text blocks, tables, page numbers and TOC entries are measured and drawn with them
+- Normalisation of text for embedded fonts the way a shaping engine does it: a character a font lacks is shown by the parts it is made of, decomposed input such as an e followed by a combining acute accent shows the glyph of é, marks are ordered by their combining class, and the jamo of Hangul form the syllable a font has
+- Default-ignorable characters such as the soft hyphen, zero-width spaces and joiners, variation selectors and the byte order mark show no glyph
+- `tools/generate-unicode-normalization.php`, which writes the Unicode tables of the library from the files of one Unicode version; the tables are of Unicode 18.0.0 and subject to the Unicode License in `LICENSE-UNICODE.txt`
+- `/ToUnicode` mappings for a character that a font takes apart into several glyphs: it keeps its first glyph where it can, and its glyphs stand for their own characters where another character claims that glyph, so copy and search find "Dž" for ǅ
+- Text with kerning or shifted glyphs is written with `TJ` instead of `Tj`, and `/W` carries the width of every glyph that is drawn
 
 ### Fixed
 
 - The lock file installs again on PHP 8.3; the symfony packages stay on 7.4 instead of 8.0
 - Empty text no longer makes `Document::output()` fail with a missing `/ToUnicode` mapping when no other text uses the same font
 - Glyph tables of fonts with a `cmap` format 4 subtable are built from the segments instead of probing all 65536 code points, which cuts a typical font registration from about 165 ms to below 1 ms
+- A soft hyphen no longer shows the hyphen glyph of a font in the middle of a word
 
 ### Still Explicitly Not Included
 
-- General automatic page-break management beyond the current single-block flow helper, justification, shaping, kerning or rich-text layout
+- General automatic page-break management beyond the current single-block flow helper, justification or rich-text layout
 - Transparency, gradients, CMYK, ICC profiles or general path styling
-- Unicode shaping, bidi, kerning or color emoji fonts beyond the current per-character fallback path
+- Script-specific shaping, bidirectional text, the attachment of marks by `GPOS`, variable font instances or color emoji fonts
 - Arbitrary PDF editing, selective external page-range import, forms, signatures or standards layers
 
 ## [0.1.0-alpha1] - 2026-04-17

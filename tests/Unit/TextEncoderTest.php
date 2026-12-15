@@ -10,6 +10,7 @@ use Kalle\Pdf\Internal\Text\EncodedText;
 use Kalle\Pdf\Internal\Text\FontReference;
 use Kalle\Pdf\Internal\Text\TextEncoder;
 use Kalle\Pdf\Internal\Text\TextRun;
+use Kalle\Pdf\Tests\Support\TestFont as Font;
 use Kalle\Pdf\Tests\Support\TrueTypeFixture;
 use Kalle\Pdf\UnsupportedTextBehavior;
 use LogicException;
@@ -266,6 +267,84 @@ final class TextEncoderTest extends TestCase
         $this->expectException(LogicException::class);
 
         $encoder->encode(new TextRun('AŁB', FontReference::helvetica()));
+    }
+
+    public function testALigatureOfAnEmbeddedFontIsOneCodeUnitForItsCharacters(): void
+    {
+        [$encoder, $font] = self::encoderForFont(['GSUB' => Font::substitution(['liga' => ['pair' => Font::ligatures()]])]);
+
+        $segment = $encoder->encodeBytes(new TextRun('fi fi', $font))[0];
+
+        self::assertSame(pack('n3', Font::FI, Font::SPACE, Font::FI), $segment->bytes());
+        self::assertSame([0x66, 0x69, 0x20, 0x66, 0x69], $segment->codePoints());
+        self::assertSame([[0x66, 0x69], [0x20], [0x66, 0x69]], $segment->codePointsByCodeUnit());
+        self::assertFalse($segment->hasAdjustments());
+    }
+
+    public function testKerningOfAnEmbeddedFontIsCarriedWithItsCodeUnits(): void
+    {
+        $kerning = Font::kerning([[Font::A, Font::B, -100]]);
+        [$encoder, $font] = self::encoderForFont(['GPOS' => Font::positioning(['kern' => ['pair' => $kerning]])]);
+
+        $segment = $encoder->encodeBytes(new TextRun('AB A', $font))[0];
+
+        self::assertSame(pack('n3', Font::A, Font::B, Font::SPACE) . pack('n', Font::A), $segment->bytes());
+        self::assertSame([-100, 0, 0, 0], $segment->kerning());
+        self::assertSame([0, 0, 0, 0], $segment->offsets());
+        self::assertTrue($segment->hasAdjustments());
+
+        // A pair that the font does not kern shows as plain text.
+        self::assertFalse($encoder->encodeBytes(new TextRun('AC', $font))[0]->hasAdjustments());
+    }
+
+    public function testACharacterTheFontLacksIsEncodedAsThePartsItHas(): void
+    {
+        // The font has e and the acute accent but no é, which it shows as the two of them.
+        [$encoder, $font] = self::encoderForFont([], Font::GLYPH_IDS + [0x65 => 20]);
+
+        $segment = $encoder->encodeBytes(new TextRun('é', $font))[0];
+
+        self::assertSame(pack('n2', 20, Font::ACCENT), $segment->bytes());
+        self::assertSame([0xE9], $segment->codePoints());
+        self::assertSame([[0xE9], []], $segment->codePointsByCodeUnit());
+    }
+
+    public function testACharacterThatIsDefaultIgnorableShowsNoCodeUnit(): void
+    {
+        // The font has the soft hyphen; the kerning of the pair around it still applies.
+        $kerning = Font::kerning([[Font::A, Font::B, -100]]);
+        $positioning = Font::positioning(['kern' => ['pair' => $kerning]]);
+        [$encoder, $font] = self::encoderForFont(['GPOS' => $positioning], Font::GLYPH_IDS + [0xAD => 15]);
+
+        $segment = $encoder->encodeBytes(new TextRun("A\u{00AD}B", $font))[0];
+
+        self::assertSame(pack('n2', Font::A, Font::B), $segment->bytes());
+        self::assertSame([0x41, 0x42], $segment->codePoints());
+        self::assertSame([-100, 0], $segment->kerning());
+
+        // The same without a glyph for it, which the encoder resolves character by character.
+        [$encoder, $font] = self::encoderForFont(['GPOS' => $positioning]);
+
+        self::assertSame(pack('n2', Font::A, Font::B), $encoder->encodeBytes(new TextRun("A\u{00AD}B", $font))[0]->bytes());
+
+        // A text of such characters alone yields no segment.
+        self::assertSame([], $encoder->encodeBytes(new TextRun("\u{200D}\u{FEFF}", $font)));
+    }
+
+    /**
+     * An encoder over a store that knows a font of the test glyphs.
+     *
+     * @param array<string, string> $tables by tag
+     * @param null|array<int, int> $glyphIds by code point
+     *
+     * @return array{0: TextEncoder, 1: FontReference}
+     */
+    private static function encoderForFont(array $tables = [], ?array $glyphIds = null): array
+    {
+        $store = new FontAssetStore();
+        $reference = $store->resolvePath(Font::write($tables, $glyphIds));
+
+        return [new TextEncoder($store->snapshot()), FontReference::embedded($reference)];
     }
 
     /**

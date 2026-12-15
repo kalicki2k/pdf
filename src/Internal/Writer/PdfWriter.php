@@ -27,6 +27,7 @@ use Kalle\Pdf\Internal\Text\FontTextUsage;
 use Kalle\Pdf\Internal\Text\TextEncoder;
 use Kalle\Pdf\Internal\Text\TextMeasurer;
 use Kalle\Pdf\Internal\Text\ToUnicodeCMapBuilder;
+use Kalle\Pdf\Internal\Text\UnicodeNormalization;
 use LogicException;
 
 final class PdfWriter
@@ -56,12 +57,14 @@ final class PdfWriter
         $optimizedFontAssets = $this->buildOptimizedFontAssets(
             $definition->fontAssets(),
             $resources,
-            $this->collectEmbeddedFontCodePointMappings($definition, $resources, $originalTextEncoder)
+            $this->collectEmbeddedFontGlyphs($definition, $resources, $originalTextEncoder)
         );
         $textEncoder = new TextEncoder($optimizedFontAssets);
         $contentRenderer = new PageContentRenderer($textEncoder, new TextMeasurer($optimizedFontAssets));
         $toUnicodeCMapBuilder = new ToUnicodeCMapBuilder();
-        $fontTextUsages = $this->collectFontTextUsages($definition, $resources, $textEncoder);
+
+        // The characters of the text are told from the glyphs of the original fonts, which know every character.
+        $fontTextUsages = $this->collectFontTextUsages($definition, $resources, $originalTextEncoder);
 
         foreach ($pages as $page) {
             $pageObjectId = $registry->reserve();
@@ -183,6 +186,10 @@ final class PdfWriter
                 throw new LogicException('Font resources must reserve a ToUnicode object.');
             }
 
+            if (!$fontResource->font->isBuiltIn()) {
+                $fontTextUsage = $fontTextUsage->inSubset($optimizedFontAssets->fontFor($fontResource->font->embeddedFont()));
+            }
+
             $registry->assign(
                 $toUnicodeObjectId,
                 $this->buildToUnicodeObject($toUnicodeCMapBuilder->build($fontTextUsage))
@@ -269,14 +276,18 @@ final class PdfWriter
     }
 
     /**
-     * @return array<string, array<int, int>>
+     * The glyphs that the embedded fonts draw. For every character it is the glyph that was drawn for it,
+     * because that is what the font resolves the character by later. On top of that come the glyphs that no
+     * character maps to directly, such as the ligatures and the parts of a decomposed character.
+     *
+     * @return array<string, array{codePointGlyphIds: array<int, int>, additionalGlyphIds: list<int>}>
      */
-    private function collectEmbeddedFontCodePointMappings(
+    private function collectEmbeddedFontGlyphs(
         DocumentDefinition $definition,
         ResourceRegistry $resources,
         TextEncoder $textEncoder
     ): array {
-        $codePointMappings = [];
+        $glyphs = [];
 
         foreach ($definition->pages() as $page) {
             foreach ($page->operations() as $operation) {
@@ -292,41 +303,43 @@ final class PdfWriter
                     }
 
                     $resourceName = $resources->fontResourceName($font);
-                    $codePointMappings[$resourceName] ??= [];
+                    $glyphs[$resourceName]['codePointGlyphIds'] ??= [];
+                    $glyphs[$resourceName]['drawnGlyphIds'] ??= [];
+                    $codePointsByCodeUnit = $encodedText->codePointsByCodeUnit();
 
-                    foreach ($encodedText->codePoints() as $index => $codePoint) {
-                        $originalGlyphId = $encodedText->codeUnits()[$index];
-                        $existingGlyphId = $codePointMappings[$resourceName][$codePoint] ?? null;
+                    foreach ($encodedText->codeUnits() as $index => $glyphId) {
+                        $glyphs[$resourceName]['drawnGlyphIds'][$glyphId] = true;
 
-                        if ($existingGlyphId !== null && $existingGlyphId !== $originalGlyphId) {
-                            throw new InvalidDocumentException(sprintf(
-                                'Font "%s" cannot build a stable embedded subset because code point U+%04X resolves to multiple glyphs.',
-                                $font->key(),
-                                $codePoint
-                            ));
+                        foreach ($codePointsByCodeUnit[$index] as $codePoint) {
+                            $glyphs[$resourceName]['codePointGlyphIds'][$codePoint] = $glyphId;
                         }
-
-                        $codePointMappings[$resourceName][$codePoint] = $originalGlyphId;
                     }
                 }
             }
         }
 
-        foreach ($codePointMappings as &$mapping) {
-            ksort($mapping);
+        foreach ($glyphs as $resourceName => $fontGlyphs) {
+            ksort($fontGlyphs['codePointGlyphIds']);
+            $glyphs[$resourceName]['additionalGlyphIds'] = array_keys(array_diff_key(
+                $fontGlyphs['drawnGlyphIds'],
+                array_flip($fontGlyphs['codePointGlyphIds'])
+            ));
         }
-        unset($mapping);
 
-        return $codePointMappings;
+        return $glyphs;
     }
 
     /**
-     * @param array<string, array<int, int>> $embeddedCodePointMappings
+     * Replaces every embedded font that shows text with a subset that holds only the glyphs it draws.
+     * The subset keeps the reference to its source font, because the text is shaped with the source font's
+     * layout tables and the glyph ids are translated afterwards.
+     *
+     * @param array<string, array{codePointGlyphIds: array<int, int>, additionalGlyphIds: list<int>}> $embeddedFontGlyphs
      */
     private function buildOptimizedFontAssets(
         FontAssetCollection $originalFontAssets,
         ResourceRegistry $resources,
-        array $embeddedCodePointMappings
+        array $embeddedFontGlyphs
     ): FontAssetCollection {
         $optimizedFonts = [];
 
@@ -341,15 +354,18 @@ final class PdfWriter
                 continue;
             }
 
-            $resourceName = $fontResource->resourceName;
-            $codePointMapping = $embeddedCodePointMappings[$resourceName] ?? null;
+            $fontGlyphs = $embeddedFontGlyphs[$fontResource->resourceName] ?? null;
 
-            if ($codePointMapping === null || $codePointMapping === []) {
+            if ($fontGlyphs === null || $fontGlyphs['codePointGlyphIds'] === []) {
                 continue;
             }
 
             $font = $originalFontAssets->fontFor($fontResource->font->embeddedFont());
-            $optimizedFonts[$font->key] = $subsetBuilder->build($font, $codePointMapping);
+            $optimizedFonts[$font->key] = $subsetBuilder->build(
+                $font,
+                $fontGlyphs['codePointGlyphIds'],
+                $fontGlyphs['additionalGlyphIds']
+            );
         }
 
         return new FontAssetCollection(
@@ -973,17 +989,27 @@ final class PdfWriter
     }
 
     /**
-     * @return array<string, FontTextUsage>
+     * For every glyph of a font, the characters it shows, and every glyph it draws. A glyph that appears for
+     * different characters, like a space shared with a no-break space or a ligature typed as one character,
+     * keeps the characters of its first use. A character that was taken apart into several glyphs keeps its
+     * first glyph when nothing else claims it; otherwise its glyphs stand for their own characters, see
+     * {@see charactersOfGlyphs()} and {@see takeCharactersApart()}.
      *
-     * @throws InvalidDocumentException
+     * @return array<string, FontTextUsage>
      */
     private function collectFontTextUsages(
         DocumentDefinition $definition,
         ResourceRegistry $resources,
         TextEncoder $textEncoder
     ): array {
-        $usageMaps = [];
+        /** @var array<string, array<int, list<non-empty-list<int>>>> $uses by resource and glyph: the characters of each of its uses as a character of its own */
+        $uses = [];
+        /** @var array<string, list<array{codePoints: list<int>, glyphs: list<array{glyphId: int, own: null|int}>}>> $pending by resource: a character that was taken apart and is not made of the characters of its glyphs, with its glyphs and the character the font maps to each */
+        $pending = [];
+        $glyphIds = [];
         $codeUnitByteLengths = [];
+        $charactersByGlyph = [];
+        $fontAssets = $definition->fontAssets();
 
         foreach ($definition->pages() as $page) {
             foreach ($page->operations() as $operation) {
@@ -992,25 +1018,59 @@ final class PdfWriter
                 }
 
                 foreach ($textEncoder->encodeBytes($operation->textRun()) as $encodedText) {
-                    $font = $encodedText->font();
-                    $resourceName = $resources->fontResourceName($font);
+                    $resourceName = $resources->fontResourceName($encodedText->font());
                     $codeUnitByteLengths[$resourceName] ??= $encodedText->codeUnitByteLength();
-                    $usageMaps[$resourceName] ??= [];
+                    $uses[$resourceName] ??= [];
+                    $glyphIds[$resourceName] ??= [];
                     $codeUnits = $encodedText->codeUnits();
+                    $codePointsByCodeUnit = $encodedText->codePointsByCodeUnit();
 
-                    foreach ($codeUnits as $index => $codeUnit) {
-                        $codePoint = $encodedText->codePoints()[$index];
-                        $existingCodePoint = $usageMaps[$resourceName][$codeUnit] ?? null;
+                    foreach ($codeUnits as $codeUnit) {
+                        $glyphIds[$resourceName][$codeUnit] = true;
+                    }
 
-                        if ($existingCodePoint !== null && $existingCodePoint !== $codePoint) {
-                            throw new InvalidDocumentException(sprintf(
-                                'Font "%s" cannot build a stable ToUnicode mapping because multiple characters map to glyph code %d.',
-                                $font->key(),
-                                $codeUnit
-                            ));
+                    $font = $encodedText->font()->isBuiltIn()
+                        ? null
+                        : $fontAssets->fontFor($encodedText->font()->embeddedFont());
+                    $count = count($codeUnits);
+
+                    for ($start = 0; $start < $count; $start++) {
+                        if ($codePointsByCodeUnit[$start] === []) {
+                            continue;
                         }
 
-                        $usageMaps[$resourceName][$codeUnit] = $codePoint;
+                        // The glyphs behind the first one belong to it, as they stand for no character of their own.
+                        $end = $start + 1;
+
+                        while ($end < $count && $codePointsByCodeUnit[$end] === []) {
+                            ++$end;
+                        }
+
+                        $codePoints = $codePointsByCodeUnit[$start];
+                        $group = array_slice($codeUnits, $start, $end - $start);
+
+                        if ($font === null || $group === [] || count($group) === 1) {
+                            $uses[$resourceName][$group[0]][] = $codePoints;
+                        } else {
+                            $charactersByGlyph[$font->key] ??= $this->charactersByGlyph($font);
+                            $parts = $this->charactersOfGlyphs($group, $codePoints, $charactersByGlyph[$font->key]);
+
+                            if ($parts === null) {
+                                $pending[$resourceName][] = [
+                                    'codePoints' => $codePoints,
+                                    'glyphs' => array_map(
+                                        static fn (int $glyphId): array => ['glyphId' => $glyphId, 'own' => $charactersByGlyph[$font->key][$glyphId][0] ?? null],
+                                        $group
+                                    ),
+                                ];
+                            } else {
+                                foreach ($parts as [$glyphId, $character]) {
+                                    $uses[$resourceName][$glyphId][] = [$character];
+                                }
+                            }
+                        }
+
+                        $start = $end - 1;
                     }
                 }
             }
@@ -1018,22 +1078,190 @@ final class PdfWriter
 
         $usages = [];
 
-        foreach ($usageMaps as $resourceName => $codePointByCodeUnit) {
-            ksort($codePointByCodeUnit);
+        foreach ($uses as $resourceName => $glyphUses) {
+            $codePointsByCodeUnit = [];
+            $groups = $pending[$resourceName] ?? [];
+            $apart = [];
+            $claims = [];
+
+            foreach ($glyphUses as $glyphId => $own) {
+                $codePointsByCodeUnit[$glyphId] ??= $own[0];
+            }
+
+            foreach ($groups as $group) {
+                $key = implode(' ', $group['codePoints']);
+                $first = $group['glyphs'][0]['glyphId'];
+                $claims[$first][$key] = ($claims[$first][$key] ?? 0) + 1;
+            }
+
+            // A character keeps its first glyph as long as that is free and its other glyphs show nothing. Taking
+            // one apart shows the characters of its glyphs, which can claim a glyph of another, so it is done
+            // until nothing changes.
+            do {
+                $changed = false;
+
+                foreach ($groups as $index => $group) {
+                    if (isset($apart[$index])) {
+                        continue;
+                    }
+
+                    $first = $group['glyphs'][0]['glyphId'];
+                    $taken = isset($codePointsByCodeUnit[$first]) && $codePointsByCodeUnit[$first] !== $group['codePoints'];
+
+                    foreach (array_slice($group['glyphs'], 1) as $glyph) {
+                        $taken = $taken || isset($codePointsByCodeUnit[$glyph['glyphId']]);
+                    }
+
+                    if ((!$taken && count($claims[$first]) < 2) || !self::takeCharactersApart($codePointsByCodeUnit, $group)) {
+                        continue;
+                    }
+
+                    $apart[$index] = true;
+                    $changed = true;
+                    $key = implode(' ', $group['codePoints']);
+
+                    if (--$claims[$first][$key] === 0) {
+                        unset($claims[$first][$key]);
+                    }
+                }
+            } while ($changed);
+
+            foreach ($groups as $index => $group) {
+                if (!isset($apart[$index])) {
+                    $codePointsByCodeUnit[$group['glyphs'][0]['glyphId']] ??= $group['codePoints'];
+                }
+            }
+
+            ksort($codePointsByCodeUnit);
             $usages[$resourceName] = new FontTextUsage(
-                $codePointByCodeUnit,
-                $codeUnitByteLengths[$resourceName] ?? 1
+                $codePointsByCodeUnit,
+                $codeUnitByteLengths[$resourceName] ?? 1,
+                array_keys($glyphIds[$resourceName])
             );
         }
 
         return $usages;
     }
 
+    /**
+     * The character that each glyph showing one character stands for on its own, or null when they do not make
+     * up the character. One that the font or the normalisation took apart into several glyphs, such as é into
+     * e and an acute accent, gives each glyph the character the font maps to it when those make up the
+     * character, which is so when their canonical form equals the one of the character. The text is found
+     * again by composing it, and a glyph which shows a plain letter as well, like the e, does not stand for the
+     * accented letter.
+     *
+     * @param non-empty-list<int> $glyphIds a glyph and those behind it that stand for no character of their own
+     * @param list<int> $codePoints
+     * @param array<int, list<int>> $charactersByGlyph the characters the font maps to each glyph
+     *
+     * @return null|list<array{0: int, 1: int}> each glyph with the character it stands for, or null
+     */
+    private function charactersOfGlyphs(array $glyphIds, array $codePoints, array $charactersByGlyph): ?array
+    {
+        $candidates = [];
+
+        foreach ($glyphIds as $glyphId) {
+            $candidates[] = $charactersByGlyph[$glyphId] ?? [];
+        }
+
+        $found = $this->equivalentCharacters($candidates, 0, [], UnicodeNormalization::canonicalForm($codePoints));
+
+        if ($found === null) {
+            return null;
+        }
+
+        return array_map(static fn (int $glyphId, int $codePoint): array => [$glyphId, $codePoint], $glyphIds, $found);
+    }
+
+    /**
+     * Lets the glyphs of a character that is not made of the characters of its glyphs stand for the characters
+     * the font maps to them. A glyph that another use claimed keeps what it shows. That is the way out for a
+     * character whose first glyph is claimed otherwise: ǅ, which a font shows as D and ž, next to a plain D
+     * reads Dž, which is the character written as two.
+     *
+     * @param array<int, list<int>> $characters by glyph
+     * @param array{codePoints: list<int>, glyphs: list<array{glyphId: int, own: null|int}>} $group
+     *
+     * @return bool whether the glyphs show their characters now, which they cannot when one has none
+     */
+    private static function takeCharactersApart(array &$characters, array $group): bool
+    {
+        $own = [];
+
+        foreach ($group['glyphs'] as $glyph) {
+            if ($glyph['own'] === null) {
+                return false;
+            }
+
+            $own[$glyph['glyphId']] = $glyph['own'];
+        }
+
+        foreach ($own as $glyphId => $character) {
+            $characters[$glyphId] ??= [$character];
+        }
+
+        return true;
+    }
+
+    /**
+     * One character of every list in a row, in the canonical form looked for, or null when no row is.
+     *
+     * @param list<list<int>> $candidates
+     * @param list<int> $chosen
+     * @param list<int> $target
+     *
+     * @return null|list<int>
+     */
+    private function equivalentCharacters(array $candidates, int $index, array $chosen, array $target): ?array
+    {
+        if ($index === count($candidates)) {
+            return UnicodeNormalization::canonicalForm($chosen) === $target ? $chosen : null;
+        }
+
+        foreach ($candidates[$index] as $codePoint) {
+            $found = $this->equivalentCharacters($candidates, $index + 1, [...$chosen, $codePoint], $target);
+
+            if ($found !== null) {
+                return $found;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The characters that the font maps to each of its glyphs, the lowest first, without those that show no
+     * glyph. The eight lowest count, which tell a glyph apart wherever it can be.
+     *
+     * @return array<int, list<int>>
+     */
+    private function charactersByGlyph(TrueTypeFontAsset $font): array
+    {
+        $characters = [];
+
+        foreach ($font->glyphIdByCodePoint as $codePoint => $glyphId) {
+            if (!UnicodeNormalization::isDefaultIgnorable($codePoint)) {
+                $characters[$glyphId][] = $codePoint;
+            }
+        }
+
+        foreach ($characters as $glyphId => $codePoints) {
+            sort($codePoints);
+            $characters[$glyphId] = array_slice($codePoints, 0, 8);
+        }
+
+        return $characters;
+    }
+
     private function buildEmbeddedWidthArray(TrueTypeFontAsset $font, FontTextUsage $usage): string
     {
         $entries = [];
+        $glyphIds = $usage->glyphIds();
 
-        foreach (array_keys($usage->codePointByCodeUnit()) as $glyphId) {
+        sort($glyphIds);
+
+        foreach ($glyphIds as $glyphId) {
             $entries[] = sprintf('%d [%d]', $glyphId, $font->widthForGlyphId($glyphId));
         }
 

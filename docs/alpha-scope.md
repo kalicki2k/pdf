@@ -10,7 +10,9 @@ This document describes the current release scope without roadmap promises.
 - Explicit page insertion, same-document page duplication, same-library document import/append/extract, external PDF append, page reordering and safe single-page deletion through typed helpers
 - Fixed-position text via `Page::drawText()`
 - Embedded TrueType fonts via `Document::registerFont()` and `TextOptions::withFont()`
-- UTF-8 text input for embedded TrueType fonts via simple Unicode codepoint-to-glyph mapping, including code points beyond the BMP
+- UTF-8 text input for embedded TrueType fonts via Unicode codepoint-to-glyph mapping, including code points beyond the BMP
+- Ligatures, kerning and the other default substitutions and horizontal adjustments of a font, read from its `GSUB`, `GPOS` and legacy `kern` tables in plain PHP
+- Normalisation of text the way a shaping engine does it: characters a font lacks by their parts, decomposed input as composed glyphs, syllables of Hangul from their jamo, and default-ignorable characters such as the soft hyphen without a glyph
 - Ordered fallback fonts via `Document::registerFallbackFont()`; every character the selected font lacks is taken from the first fallback font that has it
 - Underline, strikethrough and character spacing via `TextOptions` and `TextBlockOptions`
 - Vertical font metrics via `Document::fontMetrics()`
@@ -53,7 +55,7 @@ This document describes the current release scope without roadmap promises.
 - Deferred page-number placeholders, `Page X of Y`, automatic renumbering or numbering variants
 - Arbitrary annotation types, notes, attachments, JavaScript actions or a general interactive-PDF framework
 - Table spans, images in cells, rich-text cells or general multi-region structured-content layout
-- OpenType CFF, TTC, color emoji fonts, Unicode shaping, kerning or richer text layout
+- OpenType CFF, TTC, variable font instances, color emoji fonts, bidirectional text, script-specific shaping or the attachment of marks
 - Transparency, gradients, CMYK, ICC profiles, clipping, transforms or general path APIs
 - JPEG CMYK and animated PNG; PNG color management chunks (`gAMA`, `iCCP`, `sRGB`) are ignored
 - Arbitrary PDF editing, page-range import, merge, split or broad external PDF manipulation
@@ -69,11 +71,14 @@ This document describes the current release scope without roadmap promises.
 - Width, height, stroke width, font size and page size dimensions must be positive finite numbers.
 - RGB channels must be between 0 and 255.
 - Built-in Helvetica covers WinAnsi; any other character is resolved through the fallback fonts.
-- Embedded TrueType text accepts UTF-8 input only when the selected font or one of the fallback fonts exposes direct glyph mappings for the requested code points.
+- Embedded TrueType text accepts UTF-8 input only when the selected font or one of the fallback fonts has a glyph for a character or for the parts it is made of.
 - Embedded TrueType fonts are subset automatically from the actual glyph usage of the current document; built-in Helvetica is unchanged.
-- Text measurement resolves characters to the same fonts as rendering and adds character spacing between characters only.
+- Text measurement shapes text the way rendering does and adds character spacing between characters only.
+- Of a font's layout tables only the default language system of every script is read; `locl`, the lookups that attach marks and `curs` are not applied.
+- A lookup that names data beyond the font is ignored, and one the font states wrongly is dropped while its glyphs stay as they were.
+- Default-ignorable characters show no glyph and are missing from text copied out of the PDF.
 - Character spacing must be a finite number of PDF points.
-- Generated `/ToUnicode` mappings use the same actual encoded font-code path as rendering.
+- Generated `/ToUnicode` mappings use the same actual encoded font-code path as rendering. A character a font takes apart keeps its first glyph as long as nothing else claims it; otherwise its glyphs stand for the characters the font maps to them, so the text reads alike, such as Dž for ǅ.
 - A character that neither the selected font nor any fallback font covers raises `UnsupportedTextException`; `Document::setUnsupportedTextBehavior(UnsupportedTextBehavior::Replace)` renders it as U+FFFD from the first fallback font that has it or drops it when none does.
 - Empty text draws nothing and registers no font resource.
 - Same-library import and append carry the fallback fonts of the source over so imported pages keep rendering.
@@ -132,6 +137,6 @@ These are reasonable next areas, not release promises:
 
 - richer path and graphics-state support
 - broader image support
-- broader font coverage and Unicode work
+- script-specific shaping, the attachment of marks and bidirectional text
 - richer paragraph layout and pagination
 - additional metadata fields and later XMP

@@ -48,6 +48,11 @@ This means `PdfWriter` no longer traverses mutable public `Document` and `Page` 
 - `TextRun`
 - `FontReference`
 - `TextEncoder`
+- `EncodedText`
+- `FontShaper`
+- `ShapedGlyph`
+- `UnicodeNormalization`
+- `FontTextUsage`
 - `WinAnsiEncoding`
 - `ToUnicodeCMapBuilder`
 - `FontMetrics`
@@ -79,6 +84,13 @@ Embedded font assets live separately under `Kalle\Pdf\Internal\Font`:
 - `FontAssetReference` is the lightweight handle used by semantic font references
 - `TrueTypeFontReader` parses the current alpha TTF subset into a typed `TrueTypeFontAsset`
 - `TrueTypeSubsetBuilder` derives writer-local subset font programs from the actual embedded-font glyph usage of the current document
+- `OpenTypeReader` reads the tables, records and offsets of a font by the OpenType specification
+- `OpenTypeLayoutTable` reads the script, feature and lookup lists that `GSUB` and `GPOS` share, and matches contextual rules; `CoverageTable` and `ClassDefinitionTable` read the two structures those rules are built on
+- `GlyphSubstitution` applies the lookups of `GSUB`, `GlyphPositioning` those of `GPOS` that adjust a glyph horizontally, and `LegacyKernTable` the `kern` table of a font without `GPOS` kerning
+- `GlyphClasses` reads the glyph classes of `GDEF`, which the lookup flags rely on
+- `ShapingEnvironment` holds what a font carries for shaping and drops a table that cannot be read
+- `GlyphRun` is the glyph sequence the lookups work on, with the characters every glyph stands for
+- `FontUnits` converts font units to thousandths of the font size
 
 Image metadata and format validation live under `Kalle\Pdf\Internal\Image`. That layer produces a shared internal `PdfImage` model while JPEG and PNG readers stay format-specific. `PngImageDecoder` handles the PNG variants that PDF cannot read from the PNG filter stream directly: interlaced rows and pixels carrying alpha.
 
@@ -103,7 +115,8 @@ Text measurement now sits beside rendering rather than inside it:
 
 - `TextEncoder` is the validation and PDF-encoding boundary and splits a run into consecutive single-font segments
 - built-in Helvetica stays on the existing WinAnsi byte path
-- embedded TrueType fonts map UTF-8 code points directly to glyph ids, through `cmap` format 12 where a font provides it, and emit two-byte hex text strings for the PDF content stream
+- embedded TrueType fonts map UTF-8 code points to glyph ids, through `cmap` format 12 where a font provides it, and emit two-byte hex text strings for the PDF content stream
+- a run is first encoded for its own font alone; only when a character needs another font is it resolved per character against the fallback chain
 - `Document::registerFallbackFont()` appends to the ordered fallback chain kept in `FontAssetStore`; a character the selected font lacks is encoded for the first chain font that has it, so measurement, resource planning, subsetting, `/ToUnicode` and rendering share one segmentation
 - `PageResourcePlanner` registers a font resource per segment, so a selected font whose characters all came from fallback fonts does not become a page resource
 - `PdfWriter` collects embedded-font glyph usage first, builds deterministic writer-local subset assets, and then re-encodes text against those subset glyph ids for rendering and `/ToUnicode`
@@ -112,6 +125,19 @@ Text measurement now sits beside rendering rather than inside it:
 - `TextMeasurer` calculates widths in PDF points without touching page operations or PDF syntax generation; character spacing is added between characters only
 - `PageContentRenderer` writes character spacing through `Tc` inside a saved graphics state and lowers underline and strikethrough onto filled rectangles derived from the metrics of the selected font
 - `Document::fontMetrics()` exposes the resolved vertical metrics per em as a public value object
+
+Shaping sits inside that boundary and works on the tables of a font alone:
+
+- `UnicodeNormalization` holds the canonical decompositions, the compositions and the combining classes of one Unicode version, the ranges of the jamo and syllables of Hangul and of the default-ignorable characters; `tools/generate-unicode-normalization.php` writes the class from the files of the Unicode Character Database
+- `FontShaper::characters()` normalises the code points of a segment for its font: it forms the syllables of Hangul, shows a character by the parts it is made of when the font lacks it, orders marks by their combining class, composes a base with the marks behind it when the font has the composed character, and leaves default-ignorable characters out
+- `FontShaper::shape()` maps the characters to glyphs, applies the lookups of the default language systems of all scripts in the order of their indices, substitutions before adjustments, and falls back to the `kern` table when the font has no `kern` feature in `GPOS`; it returns one `ShapedGlyph` per glyph with its advance, its horizontal shift and its kerning in thousandths of the font size, and the code points it stands for
+- a lookup that names data beyond the font is ignored for the rest of the document; one that reads wrongly is dropped and the glyphs are restored to what it left untouched
+- `EncodedText` carries the code units of one segment, which are glyph ids, with the code points each of them stands for and the kerning and shift after and before each of them: a ligature stands for several code points, a part that a decomposition added for none
+- `TextMeasurer` sums the advances and the kerning, so a ligature takes the room of one glyph; there is no kerning between two fonts
+- `ContentStreamBuilder` writes a segment without adjustments as `Tj` and one with adjustments as a `TJ` array, whose numbers move the pen between the glyph strings
+- `FontTextUsage` is the usage of one font in the document: the code points each code unit stands for and every glyph that is drawn; `PdfWriter` collects it against the original fonts and translates it to the code units of the subset
+- for `/ToUnicode`, `PdfWriter` gives every glyph the characters of its first use as a character of its own. A character that was taken apart keeps its first glyph as long as no other character claims that glyph and its other glyphs show nothing, so é is found as é. Otherwise its glyphs stand for the characters the font maps to them where each has one, which reads alike, such as e plus an acute accent for é or Dž for ǅ; this is repeated until nothing changes, because taking one character apart can claim a glyph of another
+- `/W` lists every glyph that is drawn, including the parts of a character that no code point of the text names
 
 Wrapped text blocks sit one level above that:
 
@@ -229,9 +255,9 @@ The current writer produces:
 - Catalog
 - page tree
 - page objects with per-page `MediaBox`
-- content streams with text operators such as `BT`, `Tf`, `Td`, `Tj` and `ET`
+- content streams with text operators such as `BT`, `Tf`, `Td`, `Tj`, `TJ` and `ET`
 - built-in Helvetica font objects on the classic simple-font path
-- embedded TrueType composite font objects using `Type0` + `CIDFontType2` + `Identity-H`
+- embedded TrueType composite font objects using `Type0` + `CIDFontType2` + `Identity-H`, with a `/W` array of every glyph that is drawn
 - embedded TrueType font descriptor and subsetted `FontFile2` streams
 - `/ToUnicode` CMap streams for built-in Helvetica and embedded TrueType fonts used in the document
 - graphics operators such as `m`, `l`, `re`, `w` and `S` for stroked vector primitives
@@ -257,7 +283,7 @@ The current internal split is deliberately incremental:
 - external PDF pages are rendered through isolated imported-page Form XObjects, so foreign resource namespaces stay separate from generated document font/image resources
 - `TextEncoder` owns the PDF text-string encoding step instead of the operation objects
 - `WinAnsiEncoding` defines the current alpha text encoding boundary explicitly
-- embedded TrueType text follows a simple UTF-8 codepoint-to-glyph path; fallback fonts are resolved per character without introducing shaping
+- embedded TrueType text is normalised and shaped for its font by `FontShaper`; fallback fonts are resolved per character against the normalised characters
 - `ToUnicodeCMapBuilder` reuses the actual encoded font-code usage so rendering, measurement and extraction fidelity do not drift apart
 - `TextMeasurer` uses the same encoding boundary plus resolved font metrics for width calculation
 - `TextBlockLayouter` owns the current line-breaking and horizontal alignment policy independently from PDF syntax emission
@@ -285,6 +311,7 @@ The current alpha is intentionally limited to fixed-position text, a narrow fixe
 
 - more path and graphics-state operations
 - broader image support, including transparency-aware design work later
-- broader font kinds and Unicode work
+- script-specific shaping, the attachment of marks and bidirectional text
+- other font kinds such as OpenType CFF and collections
 - additional metadata fields and later XMP support
 - more precise public exceptions only when the API surface genuinely needs them

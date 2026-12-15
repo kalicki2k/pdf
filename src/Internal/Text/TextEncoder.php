@@ -55,7 +55,7 @@ final class TextEncoder
     /**
      * Splits a run into consecutive single-font segments. Every character is taken from the first font that
      * covers it: the selected font first, then the document fallback fonts in their registered order.
-     * Empty text yields no segments.
+     * The glyphs of a segment are shaped, so ligatures and kerning apply within it. Empty text yields no segments.
      *
      * @return list<EncodedText>
      *
@@ -64,15 +64,22 @@ final class TextEncoder
     public function encodeBytes(TextRun $textRun): array
     {
         try {
-            return $this->encodeForFont($textRun->text(), $textRun->font());
+            // A text of characters that show no glyph alone, such as soft hyphens, yields no segment.
+            return array_values(array_filter(
+                $this->encodeForFont($textRun->text(), $textRun->font()),
+                static fn (EncodedText $segment): bool => $segment->bytes() !== ''
+            ));
         } catch (UnsupportedTextException) {
             // At least one character needs another font or a replacement, so the run is resolved per character.
         }
 
         $fallbackFonts = $this->fontAssets->fallbackFonts();
-        $characters = $this->characters($textRun->text());
+        $codePoints = array_map(
+            static fn (string $character): int => mb_ord($character, 'UTF-8'),
+            $this->characters($textRun->text())
+        );
 
-        if ($characters === []) {
+        if ($codePoints === []) {
             return [];
         }
 
@@ -85,13 +92,21 @@ final class TextEncoder
         $failsOnUnsupportedText = $this->fontAssets->unsupportedTextBehavior() === UnsupportedTextBehavior::Fail;
         $replacement = null;
         $hasLookedUpReplacement = false;
+
+        // The text is normalised for its own font first: characters that it shows decomposed go with their
+        // parts to the font that has them.
+        $textFont = $textRun->font();
+        $characters = $textFont->isBuiltIn()
+            ? array_map(static fn (int $codePoint): array => ['character' => $codePoint, 'codePoints' => [$codePoint]], $codePoints)
+            : FontShaper::characters($this->embeddedFont($textFont), $codePoints);
         $encodedCharacters = [];
 
         foreach ($characters as $character) {
-            $codePoint = mb_ord($character, 'UTF-8');
-            $encodedCharacter = $this->encodeCharacter($chain, $codePoint);
+            $font = $this->fontForCharacter($chain, $character['character']);
 
-            if ($encodedCharacter === null) {
+            if ($font === null) {
+                $codePoint = $character['character'];
+
                 if ($failsOnUnsupportedText) {
                     throw new UnsupportedTextException(sprintf(
                         'Character U+%04X is not covered by font "%s" or any of the %d registered fallback fonts.',
@@ -102,7 +117,7 @@ final class TextEncoder
                 }
 
                 if (!$hasLookedUpReplacement) {
-                    $replacement = $this->encodeCharacter($chain, self::REPLACEMENT_CODE_POINT);
+                    $replacement = $this->fontForCharacter($chain, self::REPLACEMENT_CODE_POINT);
                     $hasLookedUpReplacement = true;
                 }
 
@@ -110,32 +125,31 @@ final class TextEncoder
                     continue;
                 }
 
-                $encodedCharacter = $replacement;
-                $codePoint = self::REPLACEMENT_CODE_POINT;
+                $font = $replacement;
+                $character['codePoints'] = [self::REPLACEMENT_CODE_POINT];
             }
 
-            $encodedCharacters[] = [$encodedCharacter[0], $encodedCharacter[1], $codePoint];
+            $encodedCharacters[] = [$font, $character['codePoints']];
         }
 
-        /** @var list<array{font: FontReference, bytes: string, codePoints: list<int>}> $groups */
+        /** @var list<array{font: FontReference, codePoints: list<int>}> $groups */
         $groups = [];
 
-        foreach ($encodedCharacters as [$font, $bytes, $codePoint]) {
+        foreach ($encodedCharacters as [$font, $codePoints]) {
             $lastGroup = $groups === [] ? null : $groups[count($groups) - 1];
 
             if ($lastGroup !== null && $lastGroup['font']->key() === $font->key()) {
-                $lastGroup['bytes'] .= $bytes;
-                $lastGroup['codePoints'][] = $codePoint;
+                array_push($lastGroup['codePoints'], ...$codePoints);
                 $groups[count($groups) - 1] = $lastGroup;
 
                 continue;
             }
 
-            $groups[] = ['font' => $font, 'bytes' => $bytes, 'codePoints' => [$codePoint]];
+            $groups[] = ['font' => $font, 'codePoints' => $codePoints];
         }
 
         return array_map(
-            static fn (array $group): EncodedText => self::createSegment($group['font'], $group['bytes'], $group['codePoints']),
+            fn (array $group): EncodedText => $this->createSegment($group['font'], $group['codePoints']),
             $groups
         );
     }
@@ -151,57 +165,46 @@ final class TextEncoder
             return $text === '' ? [] : [WinAnsiEncoding::encode($text)];
         }
 
-        $characters = $this->characters($text);
+        $codePoints = array_map(
+            static fn (string $character): int => mb_ord($character, 'UTF-8'),
+            $this->characters($text)
+        );
 
-        if ($characters === []) {
+        if ($codePoints === []) {
             return [];
         }
 
         $embeddedFont = $this->embeddedFont($font);
-        $bytes = '';
-        $codePoints = [];
 
-        foreach ($characters as $character) {
-            $codePoint = mb_ord($character, 'UTF-8');
-            $glyphId = $embeddedFont->glyphIdForCodePoint($codePoint);
-
-            if ($glyphId === 0) {
+        foreach ($codePoints as $codePoint) {
+            if ($embeddedFont->glyphIdForCodePoint($codePoint) === 0) {
                 throw new UnsupportedTextException(sprintf(
                     'The embedded font "%s" does not support character U+%04X within the current alpha Unicode text scope.',
                     $embeddedFont->postScriptName,
                     $codePoint
                 ));
             }
-
-            $bytes .= pack('n', $glyphId);
-            $codePoints[] = $codePoint;
         }
 
-        return [self::createSegment($font, $bytes, $codePoints)];
+        return [self::createSegment($font, $codePoints)];
     }
 
     /**
      * @param list<FontReference> $chain
-     *
-     * @return array{0: FontReference, 1: string}|null
      */
-    private function encodeCharacter(array $chain, int $codePoint): ?array
+    private function fontForCharacter(array $chain, int $codePoint): ?FontReference
     {
         foreach ($chain as $font) {
             if ($font->isBuiltIn()) {
-                $byte = WinAnsiEncoding::byteForCodePoint($codePoint);
-
-                if ($byte !== null) {
-                    return [$font, chr($byte)];
+                if (WinAnsiEncoding::byteForCodePoint($codePoint) !== null) {
+                    return $font;
                 }
 
                 continue;
             }
 
-            $glyphId = $this->embeddedFont($font)->glyphIdForCodePoint($codePoint);
-
-            if ($glyphId !== 0) {
-                return [$font, pack('n', $glyphId)];
+            if ($this->embeddedFont($font)->glyphIdForCodePoint($codePoint) !== 0) {
+                return $font;
             }
         }
 
@@ -211,11 +214,34 @@ final class TextEncoder
     /**
      * @param list<int> $codePoints
      */
-    private static function createSegment(FontReference $font, string $bytes, array $codePoints): EncodedText
+    private function createSegment(FontReference $font, array $codePoints): EncodedText
     {
-        return $font->isBuiltIn()
-            ? new EncodedText($font, $bytes, $codePoints)
-            : new EncodedText($font, $bytes, $codePoints, 2, true);
+        if ($font->isBuiltIn()) {
+            $bytes = '';
+
+            foreach ($codePoints as $codePoint) {
+                $bytes .= chr(WinAnsiEncoding::byteForCodePoint($codePoint) ?? 63);
+            }
+
+            return new EncodedText($font, $bytes, $codePoints);
+        }
+
+        $embeddedFont = $this->embeddedFont($font);
+        $bytes = '';
+        $codePointsByCodeUnit = [];
+        $kerning = [];
+        $offsets = [];
+        $allCodePoints = [];
+
+        foreach (FontShaper::shape($embeddedFont->shapingFont(), $codePoints) as $glyph) {
+            $bytes .= pack('n', $embeddedFont->glyphIdForShapedGlyph($glyph->glyphId));
+            array_push($allCodePoints, ...$glyph->codePoints);
+            $codePointsByCodeUnit[] = $glyph->codePoints;
+            $kerning[] = $glyph->kerning;
+            $offsets[] = $glyph->offset;
+        }
+
+        return new EncodedText($font, $bytes, $allCodePoints, 2, true, $codePointsByCodeUnit, $kerning, $offsets);
     }
 
     /**

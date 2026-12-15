@@ -14,6 +14,8 @@ use Kalle\Pdf\Internal\Writer\PageResourcePlanner;
 use Kalle\Pdf\Internal\Writer\ResourceRegistry;
 use Kalle\Pdf\LineStyle;
 use Kalle\Pdf\RectangleStyle;
+use Kalle\Pdf\Tests\Support\OpenTypeLayoutFixture as Layout;
+use Kalle\Pdf\Tests\Support\TestFont as Font;
 use Kalle\Pdf\Tests\Support\TrueTypeFixture;
 use Kalle\Pdf\TextOptions;
 use PHPUnit\Framework\TestCase;
@@ -156,6 +158,36 @@ final class PageContentRendererTest extends TestCase
             "BT\n/F1 12 Tf\n50 780 Td\n(A) Tj\n/F2 12 Tf\n<0103> Tj\n/F1 12 Tf\n(B) Tj\nET\n50 778.8 23.21 0.6 re\nf\n",
             $this->render($document)
         );
+    }
+
+    public function testRendererMovesThePenByTheKerningOfAnEmbeddedFont(): void
+    {
+        $kerning = Font::kerning([[Font::A, Font::B, -100]]);
+        $document = new Document();
+        $font = $document->registerFont(Font::write(['GPOS' => Font::positioning(['kern' => ['pair' => $kerning]])]));
+        $page = $document->addPage();
+        $page->drawText('AB', 50, 780, 12.0, TextOptions::withFont($font));
+        $page->drawText('AC', 50, 760, 12.0, TextOptions::withFont($font));
+
+        // The kerning takes 100 from the advance of A. A text array moves the pen by it, in thousandths of the
+        // font size, which it subtracts from the pen position. A pair without kerning shows as plain text.
+        self::assertSame(
+            "BT\n/F1 12 Tf\n50 780 Td\n[<0001> 100 <0002>] TJ\nET\nBT\n/F1 12 Tf\n50 760 Td\n<00010003> Tj\nET\n",
+            $this->render($document)
+        );
+    }
+
+    public function testRendererShiftsAPlacedGlyphAndReturnsThePenAfterIt(): void
+    {
+        // The pair tightens A by 100 and shifts B 40 to the right.
+        $pairs = Layout::pairPosition(Layout::coverage([Font::A]), 0x0004, 0x0001, [[[Font::B, [-100], [40]]]]);
+        $document = new Document();
+        $font = $document->registerFont(Font::write(['GPOS' => Font::positioning(['kern' => ['pair' => ['type' => 2, 'subtables' => [$pairs]]]])]));
+        $document->addPage()->drawText('ABA', 50, 780, 12.0, TextOptions::withFont($font));
+
+        // B starts where its advance would put it, tightened by 60; the pen returns by the 40 of the shift, so
+        // that the A behind it follows the advances alone.
+        self::assertSame("BT\n/F1 12 Tf\n50 780 Td\n[<0001> 60 <0002> 40 <0001>] TJ\nET\n", $this->render($document));
     }
 
     private function render(Document $document, int $pageIndex = 0): string

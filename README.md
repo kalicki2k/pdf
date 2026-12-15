@@ -16,7 +16,10 @@ Supported today:
 - insert-aware visible TOC page generation before a chosen reference page
 - fixed-position text with built-in Helvetica
 - embedded TrueType fonts registered through `Document::registerFont(...)`
-- UTF-8 text input for embedded TrueType fonts through simple Unicode codepoint-to-glyph mapping, including code points beyond the BMP through `cmap` format 12
+- UTF-8 text input for embedded TrueType fonts through Unicode codepoint-to-glyph mapping (`cmap` format 4 and 12)
+- the layout that a font carries for its text, read from the font alone in plain PHP: ligatures, kerning and the other default substitutions and horizontal adjustments, for fixed text, text blocks, tables and measurement alike
+- normalisation of text the way a shaping engine does it: a character a font lacks is shown by the parts it is made of, decomposed input shows the glyphs of the composed characters, and syllables of Hangul are formed from their jamo
+- default-ignorable characters such as the soft hyphen, zero-width spaces and joiners show no glyph
 - ordered fallback fonts registered through `Document::registerFallbackFont(...)`; every character the selected font lacks is taken from the first fallback font that has it
 - text width measurement including fallback fonts and character spacing
 - underline, strikethrough and character spacing through `TextOptions` and `TextBlockOptions`
@@ -47,7 +50,7 @@ Explicitly out of scope today:
 - HTML or CSS rendering
 - general automatic page-break management beyond the current narrow block-flow helpers, justification or vertical alignment
 - rich text spans, paragraph styles or a general layout engine
-- Unicode shaping, kerning, color emoji fonts or richer text measurement
+- script-specific shaping (Indic, South East Asian, Arabic), bidirectional text, the attachment of marks by a font's positioning tables, variable font instances, color emoji fonts or richer text measurement
 - transparency for drawing operations (PNG alpha is supported through soft masks), gradients, CMYK, ICC profiles, clipping, transforms or a general path API
 - arbitrary PDF editing, selective page-range import, merge/split suites or broad external PDF manipulation
 - bulk or range page deletion or selective cross-document page import
@@ -273,19 +276,60 @@ Current limitations:
 | Font path | Supported today | Unsupported today |
 | --- | --- | --- |
 | Built-in | Helvetica via default `drawText(...)`, WinAnsi input scope, characters outside it through fallback fonts | additional built-in base fonts |
-| Embedded | TrueType `.ttf`, deterministic resource reuse, automatic glyph-usage-based subsetting, UTF-8 input through Unicode codepoint-to-glyph mapping (`cmap` format 4 and 12) | OpenType CFF, TTC, color emoji fonts, shaping, bidi |
+| Embedded | TrueType `.ttf`, deterministic resource reuse, automatic glyph-usage-based subsetting, UTF-8 input through Unicode codepoint-to-glyph mapping (`cmap` format 4 and 12), ligatures, kerning and the font's other default layout | OpenType CFF, TTC, variable font instances, color emoji fonts, bidirectional text, script-specific shaping, mark attachment |
 
 Current embedded-font text scope:
 
 - built-in Helvetica covers WinAnsi; any other character is taken from the fallback fonts
-- embedded TrueType fonts accept UTF-8 input when the font or a fallback font exposes direct glyph mappings for the requested code points
+- embedded TrueType fonts accept UTF-8 input when the font or a fallback font has a glyph for a character or for the parts it is made of
 - `Document::registerFallbackFont(string $path)` appends a font to the document's ordered fallback chain; every uncovered character is taken from the first chain font that has it, for rendering, measurement, `/ToUnicode` and subsetting alike
 - a character that no font covers raises `Kalle\Pdf\Exception\UnsupportedTextException`; `Document::setUnsupportedTextBehavior(UnsupportedTextBehavior::Replace)` renders it as U+FFFD from the first chain font that has it or drops it when none does
 - same-library import and append carry the source fallback chain over so imported pages keep rendering
 - embedded TrueType fonts are written as subsetted `Type0 + CIDFontType2 + Identity-H` fonts based on actual glyph usage in the document
 - empty text draws nothing and needs no font
-- no shaping, kerning, bidi/RTL layout or complex-script text engine
+- no bidirectional layout, script-specific shaping or mark attachment; see Text Shaping Scope
 - generated PDFs emit `/ToUnicode` CMaps automatically for built-in Helvetica and embedded TrueType fonts within their current supported scopes
+
+## Text Shaping Scope
+
+An embedded TrueType font brings everything its text needs in its own tables, and `kalle/pdf` reads it from there. There is no shaping extension and no third-party library.
+
+Supported today, for the selected font and every fallback font on its own:
+
+- normalisation before the glyphs are chosen, as described under [Unicode Normalisation](#unicode-normalisation)
+- substitutions of the font's `GSUB` table: one glyph for another, one glyph for several, alternates, ligatures, and those applied when a context matches (lookup types 1 to 8)
+- horizontal adjustments of the font's `GPOS` table: single and pair adjustments, and those applied when a context matches (lookup types 1, 2, 7, 8 and 9); of an adjustment, the horizontal placement and the advance count
+- the legacy `kern` table for a font that carries kerning there and not in `GPOS`
+- the features a shaper applies by default: `ccmp`, `rlig`, `calt`, `clig`, `liga`, `rclt` for substitutions, and `dist` and `kern` for adjustments on top of those, plus the lookups a font marks as required
+- the same shaped text wherever text is measured or drawn, so text blocks, tables, page numbers and TOC entries wrap on widths that include kerning and ligatures
+- a lookup that names data beyond the font is ignored; a lookup the font states wrongly is dropped and leaves its glyphs as they were
+
+Not supported today:
+
+- the script and the language of the text, which are not told: only the default language system of every script of a font is read, and `locl` is not applied
+- the lookups that attach marks to their base or to another mark (`GPOS` lookup types 3 to 6), and `curs`; a mark is drawn where the outline of its glyph sits, which is on top of its base in fonts that design it so
+- script-specific shaping such as Indic, South East Asian or the joining forms of Arabic
+- bidirectional text: the glyphs are laid out in the order of the input
+- instances of a variable font other than the one its tables describe
+- vertical text
+
+## Unicode Normalisation
+
+The tables come from the Unicode Character Database 18.0.0 and are part of the library.
+
+Supported today:
+
+- a character that no mark follows is shown as it is when the font has it, otherwise as the parts it is made of as far as the font has them, as é is shown as e and an acute accent
+- a character with marks behind it is decomposed as far as the font has the parts, the marks are ordered by their combining class, and the character takes back the marks that form a character with it which the font has; a text in decomposed form, as macOS and some databases hand it over, shows the glyphs of the composed characters
+- the jamo of Hangul form a precomposed syllable when the font has it, and a syllable the font lacks is shown by its jamo when the font has them
+- default-ignorable characters show no glyph, such as the soft hyphen, zero-width spaces and joiners, variation selectors and the byte order mark; the fillers of Hangul are shown all the same
+
+Not supported today:
+
+- default-ignorable characters are dropped from the text, so they are missing when it is copied out of the PDF
+- the tone marks of Hangul and the `ljmo`, `vjmo` and `tjmo` features of old Hangul
+
+`tools/generate-unicode-normalization.php` writes the table class from the files of one Unicode version; see its header. The data files are subject to the Unicode License, of which `LICENSE-UNICODE.txt` carries the notice.
 
 ## Text Measurement Scope
 
@@ -293,15 +337,15 @@ Supported today:
 
 - `Document::measureTextWidth(...)`
 - built-in Helvetica on the current WinAnsi path
-- registered embedded TrueType fonts on the same current UTF-8/codepoint-mapping path used by rendering
+- registered embedded TrueType fonts on the same UTF-8 path used by rendering, including the shaping of Text Shaping Scope: a ligature counts as one glyph and kerning narrows or widens a pair
 - fallback fonts: a character is measured with the same font that renders it
 - character spacing through `TextOptions::withCharacterSpacing(...)`; it is added between characters and never after the last one
 - automatic `/ToUnicode` CMaps for copy/search/extraction fidelity within those same scopes
 
 Not supported today:
 
-- kerning-aware measurement
-- shaping-aware measurement
+- kerning between two fonts, where a run changes from the selected font to a fallback font
+- anything beyond Text Shaping Scope
 
 Measurement is deterministic and returns widths in PDF points.
 
@@ -358,6 +402,7 @@ Supported today:
 - optional background and border via `RectangleStyle`
 - `TextBlockResult` with rendered line count, content height, outer box width/height and final baseline `y`
 - `TextBlockFragmentResult` with rendered metrics plus optional `TextBlockContinuation`
+- kerning and ligatures of the font through the shared measurement path, so lines wrap on the widths they are drawn with
 
 Wrapping rules are intentionally narrow and explicit:
 
@@ -381,7 +426,7 @@ Not supported today:
 - arbitrary multi-region flow plans, headers/footers or a general document layout engine
 - rounded corners or clipping
 - justification or vertical alignment
-- kerning-aware layout or shaping-aware layout
+- script-specific shaping or bidirectional text in a block
 - rich text spans within one block
 
 ## Page Template Scope
@@ -686,3 +731,7 @@ docker compose run --rm php83 composer update
 - [Examples](examples/README.md)
 - [Contributing](CONTRIBUTING.md)
 - [Changelog](CHANGELOG.md)
+
+## Licenses
+
+`kalle/pdf` is under the MIT License. The Unicode tables of the library are generated from the Unicode Character Database, which is subject to the Unicode License; `LICENSE-UNICODE.txt` carries the notice. The test fonts are Noto Sans and Noto Mono under the SIL Open Font License; their notices are next to them in `tests/Fixtures/fonts`.

@@ -30,6 +30,7 @@ final class TextMeasurer
 
     /**
      * Character spacing is added between characters only, so the width never includes spacing after the last one.
+     * A glyph that stands for several characters, such as a ligature, is one character to the spacing.
      *
      * @param list<EncodedText> $segments
      */
@@ -40,9 +41,10 @@ final class TextMeasurer
 
         foreach ($segments as $segment) {
             $metrics = $this->fontMetricsResolver->resolve($segment->font());
+            $kerning = $segment->kerning();
 
-            foreach ($segment->codeUnits() as $codeUnit) {
-                $width += $metrics->widthForCode($codeUnit);
+            foreach ($segment->codeUnits() as $index => $codeUnit) {
+                $width += $metrics->widthForCode($codeUnit) + ($kerning[$index] ?? 0);
                 ++$characterCount;
             }
         }
