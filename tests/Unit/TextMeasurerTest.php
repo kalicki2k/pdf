@@ -27,7 +27,46 @@ final class TextMeasurerTest extends TestCase
 
         $width = $measurer->measure(new TextRun('Mono', FontReference::embedded($reference)), 12.0);
 
-        self::assertEqualsWithDelta(28.8, $width, 0.0001);
+        // A glyph of the font is 1229 of its 2048 units wide, which is 600.09765625 thousandths of the em.
+        self::assertEqualsWithDelta(28.8046875, $width, 0.0001);
+    }
+
+    public function testPositionsGiveTheWidthOfTheTextUpToEachOffset(): void
+    {
+        $measurer = new TextMeasurer();
+        $text = 'Sehr geehrte ä Damen';
+        $offsets = [];
+        $offset = 0;
+
+        foreach (mb_str_split($text, 1, 'UTF-8') as $character) {
+            $offsets[] = $offset;
+            $offset += strlen($character);
+        }
+
+        $offsets[] = $offset;
+        $positions = $measurer->positions(new TextRun($text, FontReference::helvetica()), 12.0, $offsets);
+
+        // Behind every character, including the two bytes of the ä, the width is that of the text up to it.
+        foreach ($offsets as $index => $from) {
+            foreach (array_slice($offsets, $index) as $to) {
+                self::assertSame(
+                    $measurer->measure(new TextRun(substr($text, $from, $to - $from), FontReference::helvetica()), 12.0),
+                    $positions->widthBetween($from, $to)
+                );
+            }
+        }
+
+        // The width of a piece is that of the text between its offsets: 'Sehr' is 25.344 wide and grows by the spacing between its four characters.
+        self::assertEqualsWithDelta(26.844, $positions->widthBetween(0, 4, 0.5), 0.0001);
+    }
+
+    public function testPositionsTakeTheCharacterSpacingOfAPieceOnly(): void
+    {
+        $positions = (new TextMeasurer())->positions(new TextRun('Hi Ho', FontReference::helvetica()), 12.0, [0, 2, 3, 5]);
+
+        self::assertEqualsWithDelta(11.528, $positions->widthBetween(0, 2, 0.2), 0.0001);
+        self::assertEqualsWithDelta(30.8, $positions->widthBetween(0, 5, 0.2), 0.0001);
+        self::assertEqualsWithDelta(0.0, $positions->widthBetween(0, 0, 0.2), 0.0001);
     }
 
     public function testMeasureReturnsZeroForEmptyStrings(): void
@@ -43,10 +82,10 @@ final class TextMeasurerTest extends TestCase
         $store->addFallbackFont($store->resolvePath(__DIR__ . '/../Fixtures/fonts/NotoMono-Regular.ttf'));
         $measurer = new TextMeasurer($store->snapshot());
 
-        // Helvetica 'A' is 667 wide, Noto Mono 'Ł' is 600 wide.
+        // Helvetica 'A' is 667 wide, Noto Mono 'Ł' is 600.09765625 wide.
         $width = $measurer->measure(new TextRun('AŁ', FontReference::helvetica()), 12.0);
 
-        self::assertEqualsWithDelta(15.204, $width, 0.0001);
+        self::assertEqualsWithDelta(15.205171875, $width, 0.0001);
     }
 
     public function testCharacterSpacingIsAddedBetweenCharactersOnly(): void
@@ -68,7 +107,7 @@ final class TextMeasurerTest extends TestCase
 
         $width = $measurer->measure(new TextRun('AŁ', FontReference::helvetica()), 12.0, 0.2);
 
-        self::assertEqualsWithDelta(15.404, $width, 0.0001);
+        self::assertEqualsWithDelta(15.405171875, $width, 0.0001);
     }
 
     public function testNegativeCharacterSpacingNarrowsTheText(): void

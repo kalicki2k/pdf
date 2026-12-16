@@ -6,7 +6,6 @@ namespace Kalle\Pdf\Tests\Integration;
 
 use Kalle\Pdf\Document;
 use Kalle\Pdf\Internal\Font\FontAssetStore;
-use Kalle\Pdf\Internal\Font\FontUnits;
 use Kalle\Pdf\Internal\Font\ShapingEnvironment;
 use Kalle\Pdf\Internal\Text\FontShaper;
 use Kalle\Pdf\TextOptions;
@@ -22,31 +21,31 @@ final class NotoSansShapingTest extends TestCase
 
     public function testPairsOfTheFontAreKerned(): void
     {
-        self::assertSame([[34, 639, -40, [0x41]], [55, 600, 0, [0x56]]], self::shape('AV'));
-        self::assertSame([[53, 556, -70, [0x54]], [80, 605, 0, [0x6F]]], self::shape('To'));
-        self::assertSame([[53, 556, -70, [0x54]], [80, 605, -20, [0x6F]], [90, 510, 0, [0x79]], [80, 605, 0, [0x6F]]], self::shape('Toyo'));
+        self::assertSame([[34, 639.0, -40.0, [0x41]], [55, 600.0, 0.0, [0x56]]], self::shape('AV'));
+        self::assertSame([[53, 556.0, -70.0, [0x54]], [80, 605.0, 0.0, [0x6F]]], self::shape('To'));
+        self::assertSame([[53, 556.0, -70.0, [0x54]], [80, 605.0, -20.0, [0x6F]], [90, 510.0, 0.0, [0x79]], [80, 605.0, 0.0, [0x6F]]], self::shape('Toyo'));
 
         // A pair that the font does not kern follows its advances.
-        self::assertSame([[45, 524, 0, [0x4C]], [90, 510, 0, [0x79]]], self::shape('Ly'));
+        self::assertSame([[45, 524.0, 0.0, [0x4C]], [90, 510.0, 0.0, [0x79]]], self::shape('Ly'));
     }
 
     public function testLigaturesOfTheFontTakeThePlaceOfTheirCharacters(): void
     {
-        self::assertSame([[356, 602, 0, [0x66, 0x69]]], self::shape('fi'));
-        self::assertSame([[80, 605, 0, [0x6F]], [358, 946, 0, [0x66, 0x66, 0x69]], [68, 480, 0, [0x63]], [70, 564, 0, [0x65]]], self::shape('office'));
+        self::assertSame([[356, 602.0, 0.0, [0x66, 0x69]]], self::shape('fi'));
+        self::assertSame([[80, 605.0, 0.0, [0x6F]], [358, 946.0, 0.0, [0x66, 0x66, 0x69]], [68, 480.0, 0.0, [0x63]], [70, 564.0, 0.0, [0x65]]], self::shape('office'));
 
         // The ligature typed as one character shows the same glyph for that character alone.
-        self::assertSame([[356, 602, 0, [0xFB01]]], self::shape("\u{FB01}"));
+        self::assertSame([[356, 602.0, 0.0, [0xFB01]]], self::shape("\u{FB01}"));
     }
 
     public function testADecomposedCharacterShowsTheGlyphOfTheComposedOne(): void
     {
-        self::assertSame([[169, 564, 0, [0x65, 0x301]]], self::shape("e\u{0301}"));
+        self::assertSame([[169, 564.0, 0.0, [0x65, 0x301]]], self::shape("e\u{0301}"));
     }
 
     public function testASoftHyphenShowsNoGlyphAndKeepsTheKerning(): void
     {
-        self::assertSame([[34, 639, -40, [0x41]], [55, 600, 0, [0x56]]], self::shape("A\u{00AD}V"));
+        self::assertSame([[34, 639.0, -40.0, [0x41]], [55, 600.0, 0.0, [0x56]]], self::shape("A\u{00AD}V"));
     }
 
     public function testOutputOfADocumentCarriesTheKerningAndTheLigature(): void
@@ -66,7 +65,7 @@ final class NotoSansShapingTest extends TestCase
     }
 
     /**
-     * @return list<array{0: int, 1: int, 2: int, 3: list<int>}> glyph, advance, kerning and code points
+     * @return list<array{0: int, 1: float, 2: float, 3: list<int>}> glyph, advance, kerning and code points
      */
     private static function shape(string $text): array
     {
@@ -75,12 +74,11 @@ final class NotoSansShapingTest extends TestCase
         $asset = $store->snapshot()->fontFor($reference);
         $environment = ShapingEnvironment::load($asset);
         self::assertNotNull($environment, 'The font has no layout tables.');
-        $unitsPerEm = $environment->unitsPerEm;
         $codePoints = array_map(static fn (string $character): int => mb_ord($character, 'UTF-8'), mb_str_split($text, 1, 'UTF-8') ?: []);
         $shaped = [];
 
         foreach (FontShaper::shape($asset, $codePoints) as $glyph) {
-            $shaped[] = [$glyph->glyphId, FontUnits::toThousandths($asset->widthForGlyphId($glyph->glyphId), $unitsPerEm), $glyph->kerning, $glyph->codePoints];
+            $shaped[] = [$glyph->glyphId, $asset->widthForGlyphId($glyph->glyphId), $glyph->kerning, $glyph->codePoints];
         }
 
         return $shaped;

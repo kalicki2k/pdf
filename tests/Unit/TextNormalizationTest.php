@@ -233,7 +233,7 @@ final class TextNormalizationTest extends TestCase
         $lookup = ['type' => 2, 'subtables' => [$subtable]];
         $tables = ['GPOS' => Font::positioning(['kern' => ['pair' => $lookup]])];
 
-        self::assertSame([[21, -60, 0, [0x65, 0x301]], [2, 0, 0, [0x42]]], Font::shape($tables, "e\u{0301}B", self::ACCENTS));
+        self::assertSame([[21, -60.0, 0.0, [0x65, 0x301]], [2, 0.0, 0.0, [0x42]]], Font::shape($tables, "e\u{0301}B", self::ACCENTS));
     }
 
     public function testThePartsOfADecomposedCharacterCarryItsCodePoints(): void
@@ -241,6 +241,6 @@ final class TextNormalizationTest extends TestCase
         // é in a font without it shows e and the accent; the e stands for é.
         $glyphIds = [0x41 => 1, 0x65 => 20, 0x301 => 9];
 
-        self::assertSame([[20, 0, 0, [0xE9]], [9, 0, 0, []], [1, 0, 0, [0x41]]], Font::shape([], 'éA', $glyphIds));
+        self::assertSame([[20, 0.0, 0.0, [0xE9]], [9, 0.0, 0.0, []], [1, 0.0, 0.0, [0x41]]], Font::shape([], 'éA', $glyphIds));
     }
 }

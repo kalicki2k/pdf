@@ -23,12 +23,12 @@ final class GlyphPositioningTest extends TestCase
         // An advance moves the glyphs behind; a placement shifts the glyph alone.
         $tables = ['GPOS' => Font::positioning(['kern' => ['space' => self::adjust([Font::SPACE], 0x0005, [7, -20])]])];
 
-        self::assertSame([[Font::A, 0, 0], [Font::SPACE, -20, 7], [Font::B, 0, 0]], Font::adjustments($tables, 'A B'));
+        self::assertSame([[Font::A, 0.0, 0.0], [Font::SPACE, -20.0, 7.0], [Font::B, 0.0, 0.0]], Font::adjustments($tables, 'A B'));
 
         // A vertical placement does not move a glyph within a line.
         $tables = ['GPOS' => Font::positioning(['kern' => ['space' => self::adjust([Font::SPACE], 0x0002, [-30])]])];
 
-        self::assertSame([[Font::A, 0, 0], [Font::SPACE, 0, 0], [Font::B, 0, 0]], Font::adjustments($tables, 'A B'));
+        self::assertSame([[Font::A, 0.0, 0.0], [Font::SPACE, 0.0, 0.0], [Font::B, 0.0, 0.0]], Font::adjustments($tables, 'A B'));
     }
 
     public function testASingleAdjustmentIsChosenByCoverageIndex(): void
@@ -38,16 +38,16 @@ final class GlyphPositioningTest extends TestCase
         $byGlyph = Layout::singlePositionByGlyph(Layout::coverage([Font::FI, Font::FF, Font::FFI]), 0x0005, $values);
         $tables = self::withLigatures(Font::positioning(['kern' => ['ligatures' => ['type' => 1, 'subtables' => [$byGlyph]]]]));
 
-        self::assertSame([[Font::FI, -10, -20]], Font::adjustments($tables, 'fi'));
-        self::assertSame([[Font::FF, 30, 0]], Font::adjustments($tables, 'ff'));
-        self::assertSame([[Font::FFI, -5, -5]], Font::adjustments($tables, 'ffi'));
+        self::assertSame([[Font::FI, -10.0, -20.0]], Font::adjustments($tables, 'fi'));
+        self::assertSame([[Font::FF, 30.0, 0.0]], Font::adjustments($tables, 'ff'));
+        self::assertSame([[Font::FFI, -5.0, -5.0]], Font::adjustments($tables, 'ffi'));
     }
 
     public function testAVerticalAdvanceIsLeftOut(): void
     {
         $tables = self::withLigatures(Font::positioning(['kern' => ['ligature' => self::adjust([Font::FI], 0x0008, [99])]]));
 
-        self::assertSame([[Font::FI, 0, 0]], Font::adjustments($tables, 'fi'));
+        self::assertSame([[Font::FI, 0.0, 0.0]], Font::adjustments($tables, 'fi'));
     }
 
     public function testAPairAdjustmentMovesBothGlyphsOfAPair(): void
@@ -59,13 +59,13 @@ final class GlyphPositioningTest extends TestCase
         ]);
         $tables = ['GPOS' => Font::positioning(['kern' => ['pairs' => ['type' => 2, 'subtables' => [$subtable]]]])];
 
-        self::assertSame([[Font::A, -100, 10], [Font::B, 0, 20]], Font::adjustments($tables, 'AB'));
-        self::assertSame([[Font::A, -150, 0], [Font::V, 0, 0]], Font::adjustments($tables, 'AV'));
-        self::assertSame([[Font::V, -70, 0], [Font::C, 0, 0]], Font::adjustments($tables, 'VC'));
-        self::assertSame([[Font::W, 0, 0], [Font::A, 0, -30]], Font::adjustments($tables, 'WA'));
+        self::assertSame([[Font::A, -100.0, 10.0], [Font::B, 0.0, 20.0]], Font::adjustments($tables, 'AB'));
+        self::assertSame([[Font::A, -150.0, 0.0], [Font::V, 0.0, 0.0]], Font::adjustments($tables, 'AV'));
+        self::assertSame([[Font::V, -70.0, 0.0], [Font::C, 0.0, 0.0]], Font::adjustments($tables, 'VC'));
+        self::assertSame([[Font::W, 0.0, 0.0], [Font::A, 0.0, -30.0]], Font::adjustments($tables, 'WA'));
 
         // A pair that the table does not list stays as it is.
-        self::assertSame([[Font::V, 0, 0], [Font::A, 0, 0]], Font::adjustments($tables, 'VA'));
+        self::assertSame([[Font::V, 0.0, 0.0], [Font::A, 0.0, 0.0]], Font::adjustments($tables, 'VA'));
     }
 
     public function testAPairWhoseSecondGlyphIsMovedContinuesBehindThatGlyph(): void
@@ -73,12 +73,12 @@ final class GlyphPositioningTest extends TestCase
         // Both glyphs of the pair are moved, so the lookup continues behind the second one.
         $moved = self::pairs(Font::A, 0, 0x0004, [[Font::A, [-100], [-20]]]);
 
-        self::assertSame([[Font::A, -100, 0], [Font::A, -20, 0], [Font::A, 0, 0]], Font::adjustments(self::withPair($moved), 'AAA'));
+        self::assertSame([[Font::A, -100.0, 0.0], [Font::A, -20.0, 0.0], [Font::A, 0.0, 0.0]], Font::adjustments(self::withPair($moved), 'AAA'));
 
         // When only the first glyph is moved, the second one can start the next pair.
         $chained = self::pairs(Font::A, 0, 0x0000, [[Font::A, [-100], []]]);
 
-        self::assertSame([[Font::A, -100, 0], [Font::A, -100, 0], [Font::A, 0, 0]], Font::adjustments(self::withPair($chained), 'AAA'));
+        self::assertSame([[Font::A, -100.0, 0.0], [Font::A, -100.0, 0.0], [Font::A, 0.0, 0.0]], Font::adjustments(self::withPair($chained), 'AAA'));
     }
 
     public function testAPairAdjustmentMovesByGlyphClasses(): void
@@ -97,12 +97,12 @@ final class GlyphPositioningTest extends TestCase
         );
         $tables = ['GPOS' => Font::positioning(['kern' => ['classes' => ['type' => 2, 'subtables' => [$subtable]]]])];
 
-        self::assertSame([[Font::C, -80, 0], [Font::F, 0, 5]], Font::adjustments($tables, 'Cf'));
-        self::assertSame([[Font::D, -40, 0], [Font::L, 0, 0]], Font::adjustments($tables, 'Dl'));
-        self::assertSame([[Font::C, -10, 0], [Font::L, 0, 0]], Font::adjustments($tables, 'Cl'));
+        self::assertSame([[Font::C, -80.0, 0.0], [Font::F, 0.0, 5.0]], Font::adjustments($tables, 'Cf'));
+        self::assertSame([[Font::D, -40.0, 0.0], [Font::L, 0.0, 0.0]], Font::adjustments($tables, 'Dl'));
+        self::assertSame([[Font::C, -10.0, 0.0], [Font::L, 0.0, 0.0]], Font::adjustments($tables, 'Cl'));
 
         // A pair of classes the table does not list stays as it is.
-        self::assertSame([[Font::A, 0, 0], [Font::F, 0, 0]], Font::adjustments($tables, 'Af'));
+        self::assertSame([[Font::A, 0.0, 0.0], [Font::F, 0.0, 0.0]], Font::adjustments($tables, 'Af'));
     }
 
     public function testASimpleContextAppliesAdjustments(): void
@@ -115,24 +115,24 @@ final class GlyphPositioningTest extends TestCase
         $rule = Layout::contextual(false, 1, Layout::coverage([Font::A]), [Layout::rule([], [Font::A, Font::B], [], $records)]);
         $tables = ['GPOS' => Font::positioning(['kern' => ['rule' => ['type' => 7, 'subtables' => [$rule]]]], null, $narrow)];
 
-        self::assertSame([[Font::A, -25, 0], [Font::B, -25, 0], [Font::C, 0, 0]], Font::adjustments($tables, 'ABC'));
-        self::assertSame([[Font::A, -25, 0], [Font::B, -25, 0], [Font::D, 0, 0]], Font::adjustments($tables, 'ABD'));
-        self::assertSame([[Font::A, -25, 0], [Font::B, -25, 0], [Font::A, -25, 0], [Font::B, -25, 0], [Font::C, 0, 0]], Font::adjustments($tables, 'ABABC'));
+        self::assertSame([[Font::A, -25.0, 0.0], [Font::B, -25.0, 0.0], [Font::C, 0.0, 0.0]], Font::adjustments($tables, 'ABC'));
+        self::assertSame([[Font::A, -25.0, 0.0], [Font::B, -25.0, 0.0], [Font::D, 0.0, 0.0]], Font::adjustments($tables, 'ABD'));
+        self::assertSame([[Font::A, -25.0, 0.0], [Font::B, -25.0, 0.0], [Font::A, -25.0, 0.0], [Font::B, -25.0, 0.0], [Font::C, 0.0, 0.0]], Font::adjustments($tables, 'ABABC'));
 
         // Format 2: B of class 2 followed by a glyph of class 1.
         $rules = [Layout::rule([], [2, 1], [], $records)];
         $rule = Layout::contextual(false, 2, Layout::coverage([Font::B]), $rules, ['input' => Font::classes()]);
         $tables = ['GPOS' => Font::positioning(['kern' => ['rule' => ['type' => 7, 'subtables' => [$rule]]]], null, $narrow)];
 
-        self::assertSame([[Font::B, -25, 0], [Font::A, -25, 0]], Font::adjustments($tables, 'BA'));
-        self::assertSame([[Font::B, -25, 0], [Font::C, -25, 0]], Font::adjustments($tables, 'BC'));
-        self::assertSame([[Font::B, 0, 0], [Font::D, 0, 0]], Font::adjustments($tables, 'BD'));
+        self::assertSame([[Font::B, -25.0, 0.0], [Font::A, -25.0, 0.0]], Font::adjustments($tables, 'BA'));
+        self::assertSame([[Font::B, -25.0, 0.0], [Font::C, -25.0, 0.0]], Font::adjustments($tables, 'BC'));
+        self::assertSame([[Font::B, 0.0, 0.0], [Font::D, 0.0, 0.0]], Font::adjustments($tables, 'BD'));
 
         // Format 3: D followed by A.
         $rule = Layout::contextual(false, 3, null, [Layout::rule([], [Layout::coverage([Font::D]), Layout::coverage([Font::A])], [], $records)]);
         $tables = ['GPOS' => Font::positioning(['kern' => ['rule' => ['type' => 7, 'subtables' => [$rule]]]], null, $narrow)];
 
-        self::assertSame([[Font::D, -25, 0], [Font::A, -25, 0]], Font::adjustments($tables, 'DA'));
+        self::assertSame([[Font::D, -25.0, 0.0], [Font::A, -25.0, 0.0]], Font::adjustments($tables, 'DA'));
     }
 
     public function testAChainedContextAppliesAdjustments(): void
@@ -144,8 +144,8 @@ final class GlyphPositioningTest extends TestCase
         $rule = Layout::contextual(true, 1, Layout::coverage([Font::V]), [Layout::rule([Font::C], [Font::V, Font::A], [], [[1, 1]])]);
         $tables = ['GPOS' => Font::positioning(['kern' => ['rule' => ['type' => 8, 'subtables' => [$rule]]]], null, $narrow)];
 
-        self::assertSame([[Font::C, 0, 0], [Font::V, 0, 0], [Font::A, -25, 0]], Font::adjustments($tables, 'CVA'));
-        self::assertSame([[Font::V, 0, 0], [Font::A, 0, 0]], Font::adjustments($tables, 'VA'));
+        self::assertSame([[Font::C, 0.0, 0.0], [Font::V, 0.0, 0.0], [Font::A, -25.0, 0.0]], Font::adjustments($tables, 'CVA'));
+        self::assertSame([[Font::V, 0.0, 0.0], [Font::A, 0.0, 0.0]], Font::adjustments($tables, 'VA'));
 
         // Format 2: A before, W A in the input, B after.
         $rules = [Layout::rule([1], [2, 1], [3], [[1, 1]])];
@@ -157,9 +157,9 @@ final class GlyphPositioningTest extends TestCase
         $rule = Layout::contextual(true, 2, Layout::coverage([Font::W]), $rules, $classes);
         $tables = ['GPOS' => Font::positioning(['kern' => ['rule' => ['type' => 8, 'subtables' => [$rule]]]], null, $narrow)];
 
-        self::assertSame([[Font::A, 0, 0], [Font::W, 0, 0], [Font::A, -25, 0], [Font::B, 0, 0]], Font::adjustments($tables, 'AWAB'));
-        self::assertSame([[Font::A, 0, 0], [Font::W, 0, 0], [Font::A, 0, 0], [Font::C, 0, 0]], Font::adjustments($tables, 'AWAC'));
-        self::assertSame([[Font::B, 0, 0], [Font::W, 0, 0], [Font::A, 0, 0], [Font::B, 0, 0]], Font::adjustments($tables, 'BWAB'));
+        self::assertSame([[Font::A, 0.0, 0.0], [Font::W, 0.0, 0.0], [Font::A, -25.0, 0.0], [Font::B, 0.0, 0.0]], Font::adjustments($tables, 'AWAB'));
+        self::assertSame([[Font::A, 0.0, 0.0], [Font::W, 0.0, 0.0], [Font::A, 0.0, 0.0], [Font::C, 0.0, 0.0]], Font::adjustments($tables, 'AWAC'));
+        self::assertSame([[Font::B, 0.0, 0.0], [Font::W, 0.0, 0.0], [Font::A, 0.0, 0.0], [Font::B, 0.0, 0.0]], Font::adjustments($tables, 'BWAB'));
 
         // Format 3: f before, i in the input, a space after; lookup 1 widens by 40.
         $rule = Layout::contextual(true, 3, null, [
@@ -168,8 +168,8 @@ final class GlyphPositioningTest extends TestCase
         $wide = ['wide' => self::adjust([Font::I, Font::L, Font::V, Font::W], 0x0004, [40])];
         $tables = ['GPOS' => Font::positioning(['kern' => ['rule' => ['type' => 8, 'subtables' => [$rule]]]], null, $wide)];
 
-        self::assertSame([[Font::F, 0, 0], [Font::I, 40, 0], [Font::SPACE, 0, 0]], Font::adjustments($tables, 'fi '));
-        self::assertSame([[Font::L, 0, 0], [Font::I, 0, 0], [Font::SPACE, 0, 0]], Font::adjustments($tables, 'li '));
+        self::assertSame([[Font::F, 0.0, 0.0], [Font::I, 40.0, 0.0], [Font::SPACE, 0.0, 0.0]], Font::adjustments($tables, 'fi '));
+        self::assertSame([[Font::L, 0.0, 0.0], [Font::I, 0.0, 0.0], [Font::SPACE, 0.0, 0.0]], Font::adjustments($tables, 'li '));
     }
 
     public function testAnExtensionSubtableHoldsAnotherSubtable(): void
@@ -177,8 +177,8 @@ final class GlyphPositioningTest extends TestCase
         $byGlyph = Layout::singlePositionByGlyph(Layout::coverage([Font::FI, Font::FF]), 0x0004, [[-10], [20]]);
         $tables = self::withLigatures(Font::positioning(['kern' => ['ligatures' => ['type' => 9, 'subtables' => [Layout::extension(1, $byGlyph)]]]]));
 
-        self::assertSame([[Font::FI, -10, 0]], Font::adjustments($tables, 'fi'));
-        self::assertSame([[Font::FF, 20, 0]], Font::adjustments($tables, 'ff'));
+        self::assertSame([[Font::FI, -10.0, 0.0]], Font::adjustments($tables, 'fi'));
+        self::assertSame([[Font::FF, 20.0, 0.0]], Font::adjustments($tables, 'ff'));
     }
 
     public function testAFlagDecidesWhichGlyphsAPairLeavesOut(): void
@@ -191,8 +191,8 @@ final class GlyphPositioningTest extends TestCase
         $leavingOut = $ligatures + ['GPOS' => Font::positioning(['kern' => ['pair' => self::pairs(Font::ACCENT, 0x0002, 0x0004, $pairs)]])];
         $taking = $ligatures + ['GPOS' => Font::positioning(['kern' => ['pair' => self::pairs(Font::ACCENT, 0, 0x0004, $pairs)]])];
 
-        self::assertSame([[Font::ACCENT, 0, 0], [Font::A, 0, 0], [Font::FI, -70, 0]], Font::adjustments($leavingOut, $text));
-        self::assertSame([[Font::ACCENT, 0, 0], [Font::A, 0, 0], [Font::FI, 0, 0]], Font::adjustments($taking, $text));
+        self::assertSame([[Font::ACCENT, 0.0, 0.0], [Font::A, 0.0, 0.0], [Font::FI, -70.0, 0.0]], Font::adjustments($leavingOut, $text));
+        self::assertSame([[Font::ACCENT, 0.0, 0.0], [Font::A, 0.0, 0.0], [Font::FI, 0.0, 0.0]], Font::adjustments($taking, $text));
 
         // Ligatures are left out, so the accent pairs with the A behind the ligature.
         $pairs = [[Font::A, [0], [-70]]];
@@ -200,8 +200,8 @@ final class GlyphPositioningTest extends TestCase
         $leavingOut = $ligatures + ['GPOS' => Font::positioning(['kern' => ['pair' => self::pairs(Font::ACCENT, 0x0004, 0x0004, $pairs)]])];
         $taking = $ligatures + ['GPOS' => Font::positioning(['kern' => ['pair' => self::pairs(Font::ACCENT, 0, 0x0004, $pairs)]])];
 
-        self::assertSame([[Font::ACCENT, 0, 0], [Font::FI, 0, 0], [Font::A, -70, 0]], Font::adjustments($leavingOut, $text));
-        self::assertSame([[Font::ACCENT, 0, 0], [Font::FI, 0, 0], [Font::A, 0, 0]], Font::adjustments($taking, $text));
+        self::assertSame([[Font::ACCENT, 0.0, 0.0], [Font::FI, 0.0, 0.0], [Font::A, -70.0, 0.0]], Font::adjustments($leavingOut, $text));
+        self::assertSame([[Font::ACCENT, 0.0, 0.0], [Font::FI, 0.0, 0.0], [Font::A, 0.0, 0.0]], Font::adjustments($taking, $text));
 
         // Marks are left out, so D pairs with the space behind the accent.
         $pairs = [[Font::SPACE, [70], [0]]];
@@ -209,8 +209,8 @@ final class GlyphPositioningTest extends TestCase
         $leavingOut = ['GDEF' => Font::glyphClasses(), 'GPOS' => Font::positioning(['kern' => ['pair' => self::pairs(Font::D, self::IGNORE_MARKS, 0x0004, $pairs)]])];
         $taking = ['GDEF' => Font::glyphClasses(), 'GPOS' => Font::positioning(['kern' => ['pair' => self::pairs(Font::D, 0, 0x0004, $pairs)]])];
 
-        self::assertSame([[Font::D, 70, 0], [Font::ACCENT, 0, 0], [Font::SPACE, 0, 0]], Font::adjustments($leavingOut, $text));
-        self::assertSame([[Font::D, 0, 0], [Font::ACCENT, 0, 0], [Font::SPACE, 0, 0]], Font::adjustments($taking, $text));
+        self::assertSame([[Font::D, 70.0, 0.0], [Font::ACCENT, 0.0, 0.0], [Font::SPACE, 0.0, 0.0]], Font::adjustments($leavingOut, $text));
+        self::assertSame([[Font::D, 0.0, 0.0], [Font::ACCENT, 0.0, 0.0], [Font::SPACE, 0.0, 0.0]], Font::adjustments($taking, $text));
     }
 
     public function testAGlyphThatALookupLeavesOutDoesNotStartAPair(): void
@@ -220,7 +220,7 @@ final class GlyphPositioningTest extends TestCase
         $lookup = ['type' => 2, 'flag' => self::IGNORE_MARKS, 'subtables' => [$subtable]];
         $tables = ['GDEF' => Font::glyphClasses(), 'GPOS' => Font::positioning(['kern' => ['pair' => $lookup]])];
 
-        self::assertSame([[Font::ACCENT, 0, 0], [Font::A, 0, 0]], Font::adjustments($tables, Font::MARK . 'A'));
+        self::assertSame([[Font::ACCENT, 0.0, 0.0], [Font::A, 0.0, 0.0]], Font::adjustments($tables, Font::MARK . 'A'));
     }
 
     public function testAMarkFilteringSetLimitsALookupToItsMarks(): void
@@ -232,8 +232,8 @@ final class GlyphPositioningTest extends TestCase
         $lookup = ['type' => 2, 'flag' => 0x0010, 'markFilteringSet' => 0, 'subtables' => [$subtable]];
         $tables = ['GDEF' => Font::glyphClasses(), 'GPOS' => Font::positioning(['kern' => ['pair' => $lookup]])];
 
-        self::assertSame([[Font::C, 55, 0], [Font::ACCENT, 0, 0], [Font::A, 0, 0]], Font::adjustments($tables, 'C' . Font::MARK . 'A', $glyphIds));
-        self::assertSame([[Font::C, 0, 0], [Font::ANOTHER_ACCENT, 0, 0], [Font::A, 0, 0]], Font::adjustments($tables, "C\u{0300}A", $glyphIds));
+        self::assertSame([[Font::C, 55.0, 0.0], [Font::ACCENT, 0.0, 0.0], [Font::A, 0.0, 0.0]], Font::adjustments($tables, 'C' . Font::MARK . 'A', $glyphIds));
+        self::assertSame([[Font::C, 0.0, 0.0], [Font::ANOTHER_ACCENT, 0.0, 0.0], [Font::A, 0.0, 0.0]], Font::adjustments($tables, "C\u{0300}A", $glyphIds));
     }
 
     public function testAMarkAttachmentTypeDecidesWhichMarksAreLeftOut(): void
@@ -245,9 +245,9 @@ final class GlyphPositioningTest extends TestCase
         $lookup = ['type' => 2, 'flag' => 1 << 8, 'subtables' => [$subtable]];
         $tables = ['GDEF' => Font::glyphClasses(), 'GPOS' => Font::positioning(['kern' => ['pair' => $lookup]])];
 
-        self::assertSame([[Font::SPACE, 40, 0], [Font::A, 0, 0]], Font::adjustments($tables, ' A', $glyphIds));
-        self::assertSame([[Font::SPACE, 0, 0], [Font::ACCENT, 0, 0], [Font::A, 0, 0]], Font::adjustments($tables, ' ' . Font::MARK . 'A', $glyphIds));
-        self::assertSame([[Font::SPACE, 40, 0], [Font::ANOTHER_ACCENT, 0, 0], [Font::A, 0, 0]], Font::adjustments($tables, " \u{0300}A", $glyphIds));
+        self::assertSame([[Font::SPACE, 40.0, 0.0], [Font::A, 0.0, 0.0]], Font::adjustments($tables, ' A', $glyphIds));
+        self::assertSame([[Font::SPACE, 0.0, 0.0], [Font::ACCENT, 0.0, 0.0], [Font::A, 0.0, 0.0]], Font::adjustments($tables, ' ' . Font::MARK . 'A', $glyphIds));
+        self::assertSame([[Font::SPACE, 40.0, 0.0], [Font::ANOTHER_ACCENT, 0.0, 0.0], [Font::A, 0.0, 0.0]], Font::adjustments($tables, " \u{0300}A", $glyphIds));
     }
 
     public function testWithoutGlyphClassesTheMarksOfATextAreKnownByTheirCharacters(): void
@@ -256,7 +256,7 @@ final class GlyphPositioningTest extends TestCase
         $tables = ['GPOS' => Font::positioning(['kern' => ['pair' => $lookup]])];
 
         self::assertSame(
-            [[Font::D, 70, 0], [Font::ACCENT, 0, 0], [Font::SPACE, 0, 0]],
+            [[Font::D, 70.0, 0.0], [Font::ACCENT, 0.0, 0.0], [Font::SPACE, 0.0, 0.0]],
             Font::adjustments($tables, 'D' . Font::MARK . ' ')
         );
     }
@@ -265,10 +265,10 @@ final class GlyphPositioningTest extends TestCase
     {
         $tables = ['kern' => Layout::legacyKern([[Font::A, Font::B, -120], [Font::A, Font::C, -30], [Font::V, Font::W, -200]])];
 
-        self::assertSame([[Font::A, -120, 0], [Font::B, 0, 0]], Font::adjustments($tables, 'AB'));
-        self::assertSame([[Font::A, -30, 0], [Font::C, 0, 0]], Font::adjustments($tables, 'AC'));
-        self::assertSame([[Font::V, -200, 0], [Font::W, 0, 0]], Font::adjustments($tables, 'VW'));
-        self::assertSame([[Font::B, 0, 0], [Font::A, 0, 0]], Font::adjustments($tables, 'BA'));
+        self::assertSame([[Font::A, -120.0, 0.0], [Font::B, 0.0, 0.0]], Font::adjustments($tables, 'AB'));
+        self::assertSame([[Font::A, -30.0, 0.0], [Font::C, 0.0, 0.0]], Font::adjustments($tables, 'AC'));
+        self::assertSame([[Font::V, -200.0, 0.0], [Font::W, 0.0, 0.0]], Font::adjustments($tables, 'VW'));
+        self::assertSame([[Font::B, 0.0, 0.0], [Font::A, 0.0, 0.0]], Font::adjustments($tables, 'BA'));
     }
 
     public function testTheLegacyKernTableKernsByClasses(): void
@@ -278,19 +278,19 @@ final class GlyphPositioningTest extends TestCase
         $adjustments = [0, 0, 0, 0, -90, 0, -45, 0, 0, 0, 0, 0];
         $tables = ['kern' => Layout::legacyKernByClasses(1, [1, 1, 2, 2, 3], 1, [1, 2, 0, 0, 0], 3, $adjustments)];
 
-        self::assertSame([[Font::A, -90, 0], [Font::A, 0, 0]], Font::adjustments($tables, 'AA'));
-        self::assertSame([[Font::C, -45, 0], [Font::D, 0, 0]], Font::adjustments($tables, 'CD'));
-        self::assertSame([[Font::C, 0, 0], [Font::B, 0, 0]], Font::adjustments($tables, 'CB'));
+        self::assertSame([[Font::A, -90.0, 0.0], [Font::A, 0.0, 0.0]], Font::adjustments($tables, 'AA'));
+        self::assertSame([[Font::C, -45.0, 0.0], [Font::D, 0.0, 0.0]], Font::adjustments($tables, 'CD'));
+        self::assertSame([[Font::C, 0.0, 0.0], [Font::B, 0.0, 0.0]], Font::adjustments($tables, 'CB'));
 
         // A glyph that a class table does not name takes no part, although its column would hold a value.
-        self::assertSame([[Font::C, 0, 0], [Font::SPACE, 0, 0]], Font::adjustments($tables, 'C '));
+        self::assertSame([[Font::C, 0.0, 0.0], [Font::SPACE, 0.0, 0.0]], Font::adjustments($tables, 'C '));
     }
 
     public function testTheLegacyKernTableKernsAcrossMarks(): void
     {
         $tables = ['kern' => Layout::legacyKern([[Font::A, Font::B, -120]])];
 
-        self::assertSame([[Font::A, -120, 0], [Font::ACCENT, 0, 0], [Font::B, 0, 0]], Font::adjustments($tables, 'A' . Font::MARK . 'B'));
+        self::assertSame([[Font::A, -120.0, 0.0], [Font::ACCENT, 0.0, 0.0], [Font::B, 0.0, 0.0]], Font::adjustments($tables, 'A' . Font::MARK . 'B'));
     }
 
     public function testTheLegacyKernTableYieldsToAKerningFeature(): void
@@ -301,14 +301,14 @@ final class GlyphPositioningTest extends TestCase
         // A GPOS kerning feature takes the place of the legacy table...
         $tables = ['GPOS' => Font::positioning(['kern' => ['pairs' => $pairs]]), 'kern' => $legacy];
 
-        self::assertSame([[Font::A, -50, 0], [Font::B, 0, 0]], Font::adjustments($tables, 'AB'));
+        self::assertSame([[Font::A, -50.0, 0.0], [Font::B, 0.0, 0.0]], Font::adjustments($tables, 'AB'));
 
         // ...while any other feature leaves it in force.
         $space = self::adjust([Font::SPACE], 0x0004, [-20]);
         $tables = ['GPOS' => Font::positioning(['dist' => ['space' => $space]]), 'kern' => $legacy];
 
-        self::assertSame([[Font::A, -120, 0], [Font::B, 0, 0]], Font::adjustments($tables, 'AB'));
-        self::assertSame([[Font::A, 0, 0], [Font::SPACE, -20, 0], [Font::B, 0, 0]], Font::adjustments($tables, 'A B'));
+        self::assertSame([[Font::A, -120.0, 0.0], [Font::B, 0.0, 0.0]], Font::adjustments($tables, 'AB'));
+        self::assertSame([[Font::A, 0.0, 0.0], [Font::SPACE, -20.0, 0.0], [Font::B, 0.0, 0.0]], Font::adjustments($tables, 'A B'));
     }
 
     public function testABrokenTableIsLeftOutWhileTheOthersStillWork(): void
@@ -319,22 +319,22 @@ final class GlyphPositioningTest extends TestCase
 
         $tables = ['GPOS' => Font::positioning(['kern' => ['pairs' => $pairs]]), 'kern' => $broken];
 
-        self::assertSame([[Font::A, -50, 0], [Font::B, 0, 0]], Font::adjustments($tables, 'AB'));
-        self::assertSame([[Font::A, 0, 0], [Font::B, 0, 0]], Font::adjustments(['kern' => $broken], 'AB'));
+        self::assertSame([[Font::A, -50.0, 0.0], [Font::B, 0.0, 0.0]], Font::adjustments($tables, 'AB'));
+        self::assertSame([[Font::A, 0.0, 0.0], [Font::B, 0.0, 0.0]], Font::adjustments(['kern' => $broken], 'AB'));
     }
 
-    public function testAdjustmentsAreGivenInThousandthsOfTheFontSize(): void
+    public function testAdjustmentsAreGivenExactlyInThousandthsOfTheFontSize(): void
     {
-        // 150 of 2048 font units are 73 thousandths.
+        // 150 of 2048 font units are 73.2421875 thousandths, none of which is rounded away.
         $pairs = self::pairs(Font::A, 0, 0x0004, [[Font::B, [-150], [0]]]);
 
-        self::assertSame([[Font::A, -73, 0], [Font::B, 0, 0]], Font::adjustments(['GPOS' => Font::positioning(['kern' => ['pairs' => $pairs]])], 'AB', null, 2048));
+        self::assertSame([[Font::A, -73.2421875, 0.0], [Font::B, 0.0, 0.0]], Font::adjustments(['GPOS' => Font::positioning(['kern' => ['pairs' => $pairs]])], 'AB', null, 2048));
 
-        // Half a thousandth rounds up, so that a negative half becomes zero.
+        // One of 2000 font units is half a thousandth.
         $features = ['up' => self::adjust([Font::A], 0x0001, [1]), 'down' => self::adjust([Font::B], 0x0001, [-1])];
         $tables = ['GPOS' => Font::positioning(['kern' => $features])];
 
-        self::assertSame([[Font::A, 0, 1], [Font::B, 0, 0]], Font::adjustments($tables, 'AB', null, 2000));
+        self::assertSame([[Font::A, 0.0, 0.5], [Font::B, 0.0, -0.5]], Font::adjustments($tables, 'AB', null, 2000));
     }
 
     /**

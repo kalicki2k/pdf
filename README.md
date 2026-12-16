@@ -347,7 +347,7 @@ Not supported today:
 - kerning between two fonts, where a run changes from the selected font to a fallback font
 - anything beyond Text Shaping Scope
 
-Measurement is deterministic and returns widths in PDF points.
+Measurement is deterministic and returns widths in PDF points. The advance widths and the kerning of an embedded font are exact, not rounded to thousandths of the font size; a PDF states them with their hundredths, so a viewer places the glyphs where the measurement put them.
 
 ## Text Decoration And Font Metrics
 
@@ -413,6 +413,7 @@ Wrapping rules are intentionally narrow and explicit:
 - explicit newlines are preserved
 - spaces and tabs act as wrap opportunities and collapse to single spaces between tokens
 - leading and trailing spaces inside each newline-delimited paragraph are ignored
+- a paragraph is shaped in one piece, as a layout engine shapes it, and a line takes as many words as fit by the width of its part of it; so the kerning between the words counts for the break and for the alignment, and a line is never wider than it is drawn
 - tokens that do not fit on an empty line are split deterministically at character boundaries
 - if a single character is wider than the available width, it is placed alone on a line
 - optional background and border are drawn around the padded outer box before text rendering

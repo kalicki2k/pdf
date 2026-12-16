@@ -93,8 +93,8 @@ final class FontShaper
             static fn (array $item): ShapedGlyph => new ShapedGlyph(
                 $item['glyph'],
                 $item['codePoints'],
-                FontUnits::toThousandths($item['advance'], $unitsPerEm),
-                FontUnits::toThousandths($item['offset'], $unitsPerEm)
+                FontUnits::inThousandths($item['advance'], $unitsPerEm),
+                FontUnits::inThousandths($item['offset'], $unitsPerEm)
             ),
             $run->items
         );

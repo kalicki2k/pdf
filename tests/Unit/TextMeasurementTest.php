@@ -33,7 +33,8 @@ final class TextMeasurementTest extends TestCase
         $secondWidth = $document->measureTextWidth('Hello', 12.0, TextOptions::withFont($font));
         $narrowerFontSize = $document->measureTextWidth('Hello', 10.0, TextOptions::withFont($font));
 
-        self::assertEqualsWithDelta(36.0, $firstWidth, 0.0001);
+        // The glyphs of the font are 1229 of its 2048 units wide, which is 600.09765625 thousandths of the em.
+        self::assertEqualsWithDelta(36.005859375, $firstWidth, 0.0001);
         self::assertSame($firstWidth, $secondWidth);
         self::assertGreaterThan($narrowerFontSize, $firstWidth);
         self::assertCount(1, $document->fontAssetStore()->fonts());

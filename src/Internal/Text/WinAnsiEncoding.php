@@ -105,6 +105,8 @@ final class WinAnsiEncoding
 
         $bytes = '';
         $codePoints = [];
+        $textEnds = [];
+        $offset = 0;
 
         foreach ($characters as $character) {
             $codePoint = mb_ord($character, 'UTF-8');
@@ -119,8 +121,10 @@ final class WinAnsiEncoding
 
             $bytes .= chr($byte);
             $codePoints[] = $codePoint;
+            $offset += strlen($character);
+            $textEnds[] = $offset;
         }
 
-        return new EncodedText(FontReference::helvetica(), $bytes, $codePoints);
+        return new EncodedText(FontReference::helvetica(), $bytes, $codePoints, 1, false, null, null, null, $textEnds);
     }
 }

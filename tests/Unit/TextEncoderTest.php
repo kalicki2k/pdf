@@ -289,8 +289,8 @@ final class TextEncoderTest extends TestCase
         $segment = $encoder->encodeBytes(new TextRun('AB A', $font))[0];
 
         self::assertSame(pack('n3', Font::A, Font::B, Font::SPACE) . pack('n', Font::A), $segment->bytes());
-        self::assertSame([-100, 0, 0, 0], $segment->kerning());
-        self::assertSame([0, 0, 0, 0], $segment->offsets());
+        self::assertSame([-100.0, 0.0, 0.0, 0.0], $segment->kerning());
+        self::assertSame([0.0, 0.0, 0.0, 0.0], $segment->offsets());
         self::assertTrue($segment->hasAdjustments());
 
         // A pair that the font does not kern shows as plain text.
@@ -320,7 +320,7 @@ final class TextEncoderTest extends TestCase
 
         self::assertSame(pack('n2', Font::A, Font::B), $segment->bytes());
         self::assertSame([0x41, 0x42], $segment->codePoints());
-        self::assertSame([-100, 0], $segment->kerning());
+        self::assertSame([-100.0, 0.0], $segment->kerning());
 
         // The same without a glyph for it, which the encoder resolves character by character.
         [$encoder, $font] = self::encoderForFont(['GPOS' => $positioning]);
@@ -329,6 +329,30 @@ final class TextEncoderTest extends TestCase
 
         // A text of such characters alone yields no segment.
         self::assertSame([], $encoder->encodeBytes(new TextRun("\u{200D}\u{FEFF}", $font)));
+    }
+
+    public function testACodeUnitStatesWhereItEndsInTheText(): void
+    {
+        // The soft hyphen shows no glyph, fi is one ligature, and the font lacks é and shows e and the accent,
+        // which belongs to the same end as the e.
+        [$encoder, $font] = self::encoderForFont(['GSUB' => Font::substitution(['liga' => ['pair' => Font::ligatures()]])], Font::GLYPH_IDS + [0x65 => 20]);
+
+        $segment = $encoder->encodeBytes(new TextRun("A\u{00AD}fié B", $font))[0];
+
+        self::assertSame([1, 5, 7, 7, 8, 9], $segment->textEnds());
+    }
+
+    public function testACodeUnitOfAFallbackFontEndsWhereItsCharacterEndsInTheText(): void
+    {
+        // Helvetica takes A, the soft hyphen of two bytes and B, the fallback font takes Ł of two bytes.
+        $store = new FontAssetStore();
+        $store->addFallbackFont($store->resolvePath(self::NOTO_MONO));
+        $encoder = new TextEncoder($store->snapshot());
+
+        $segments = $encoder->encodeBytes(new TextRun("A\u{00AD}ŁB", FontReference::helvetica()));
+
+        self::assertCount(3, $segments);
+        self::assertSame([[1, 3], [5], [6]], array_map(static fn (EncodedText $segment): array => $segment->textEnds(), $segments));
     }
 
     /**

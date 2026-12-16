@@ -4,15 +4,22 @@ declare(strict_types=1);
 
 namespace Kalle\Pdf\Tests\Unit;
 
+use Kalle\Pdf\Internal\Font\FontAssetStore;
 use Kalle\Pdf\Internal\Text\FontReference;
 use Kalle\Pdf\Internal\Text\TextMeasurer;
 use Kalle\Pdf\Internal\TextLayout\TextBlockLayout;
 use Kalle\Pdf\Internal\TextLayout\TextBlockLayouter;
+use Kalle\Pdf\Tests\Support\TestFont as Font;
 use Kalle\Pdf\TextAlignment;
 use PHPUnit\Framework\TestCase;
 
 final class TextBlockLayouterTest extends TestCase
 {
+    protected function tearDown(): void
+    {
+        Font::removeWrittenFiles();
+    }
+
     public function testLayouterWrapsAcrossMultipleLinesWithinWidth(): void
     {
         $layouter = new TextBlockLayouter(new TextMeasurer());
@@ -88,6 +95,63 @@ final class TextBlockLayouterTest extends TestCase
         self::assertSame(['Hi', 'Ho'], self::lineTexts($spaced));
         self::assertEqualsWithDelta(11.528, $spaced->lines()[0]->width(), 0.0001);
         self::assertEqualsWithDelta(15.536, $spaced->lines()[1]->width(), 0.0001);
+    }
+
+    public function testALineIsAsWideAsItIsShapedWithItsWords(): void
+    {
+        // The font kerns A against the space behind it: shaped in one piece, "A B" is 13.5 wide at 10 points,
+        // while its words and the space add up to 14.5.
+        $kerning = Font::kerning([[Font::A, Font::SPACE, -100]]);
+        [$layouter, $font] = self::layouterForFont(['GPOS' => Font::positioning(['kern' => ['pair' => $kerning]])]);
+
+        $layout = $layouter->layout('A B', 14.0, $font, 10.0, 12.0, TextAlignment::Right);
+
+        // The line fits by its shaped width and is placed by it.
+        self::assertSame(['A B'], self::lineTexts($layout));
+        self::assertEqualsWithDelta(13.5, $layout->lines()[0]->width(), 0.0001);
+        self::assertEqualsWithDelta(0.5, $layout->lines()[0]->xOffset(), 0.0001);
+
+        // The kerning that narrows the line is left out when the space is not part of the line.
+        self::assertSame(['A', 'B'], self::lineTexts($layouter->layout('A B', 13.0, $font, 10.0, 12.0, TextAlignment::Left)));
+    }
+
+    public function testAKerningThatWidensALineKeepsAWordFromIt(): void
+    {
+        // The font kerns the space against the B behind it: "A B" is 16.5 wide, although its words and the
+        // space add up to 14.5.
+        $kerning = Font::kerning([[Font::SPACE, Font::B, 200]]);
+        [$layouter, $font] = self::layouterForFont(['GPOS' => Font::positioning(['kern' => ['pair' => $kerning]])]);
+
+        $layout = $layouter->layout('A B', 15.0, $font, 10.0, 12.0, TextAlignment::Left);
+
+        self::assertSame(['A', 'B'], self::lineTexts($layout));
+    }
+
+    public function testThePiecesOfAWordTooWideForTheLineAreAsWideAsTheyAreShaped(): void
+    {
+        // The font kerns A against V: shaped, "AV" is 11.5 wide at 10 points, while its characters add up to 12.5.
+        $kerning = Font::kerning([[Font::A, Font::V, -100]]);
+        [$layouter, $font] = self::layouterForFont(['GPOS' => Font::positioning(['kern' => ['pair' => $kerning]])]);
+
+        $layout = $layouter->layout('AVAVAV', 12.0, $font, 10.0, 12.0, TextAlignment::Left);
+
+        self::assertSame(['AV', 'AV', 'AV'], self::lineTexts($layout));
+        self::assertEqualsWithDelta(11.5, $layout->lines()[0]->width(), 0.0001);
+    }
+
+    /**
+     * A layouter over a font of the test glyphs with the given tables.
+     *
+     * @param array<string, string> $tables by tag
+     *
+     * @return array{0: TextBlockLayouter, 1: FontReference}
+     */
+    private static function layouterForFont(array $tables): array
+    {
+        $store = new FontAssetStore();
+        $reference = $store->resolvePath(Font::write($tables));
+
+        return [new TextBlockLayouter(new TextMeasurer($store->snapshot())), FontReference::embedded($reference)];
     }
 
     /**

@@ -503,7 +503,7 @@ final class GlyphSubstitutionTest extends TestCase
     {
         self::assertSame([[Font::F, [0x66]], [Font::I, [0x69]]], Font::glyphs([], 'fi'));
         self::assertSame(
-            [[Font::F, 0, 0, [0x66]], [Font::I, 0, 0, [0x69]]],
+            [[Font::F, 0.0, 0.0, [0x66]], [Font::I, 0.0, 0.0, [0x69]]],
             Font::shape([], 'fi')
         );
     }

@@ -7,6 +7,7 @@ namespace Kalle\Pdf\Internal\TextLayout;
 use Kalle\Pdf\Exception\UnsupportedTextException;
 use Kalle\Pdf\Internal\Text\FontReference;
 use Kalle\Pdf\Internal\Text\TextMeasurer;
+use Kalle\Pdf\Internal\Text\TextPositions;
 use Kalle\Pdf\Internal\Text\TextRun;
 use Kalle\Pdf\TextAlignment;
 
@@ -52,6 +53,10 @@ final class TextBlockLayouter
     }
 
     /**
+     * A line takes as many words as fit into the width. The paragraph is shaped in one piece, as a layout
+     * engine shapes it, and a line is as wide as its part of it, so the kerning between the words counts. A
+     * word that is wider than the width on its own is taken apart into as many characters as fit.
+     *
      * @return list<TextBlockLine>
      */
     private function wrapParagraph(string $paragraph, float $width, FontReference $font, float $fontSize, float $characterSpacing): array
@@ -66,116 +71,126 @@ final class TextBlockLayouter
             return [new TextBlockLine('', 0.0, 0.0)];
         }
 
-        $spaceWidth = $this->measure(' ', $font, $fontSize, $characterSpacing);
-        $lines = [];
-        $currentText = '';
-        $currentWidth = 0.0;
+        // The words in a row with one space between them, as the lines show them, with the offset of the
+        // start and of the end of every word.
+        $text = implode(' ', $tokens);
+        $count = count($tokens);
+        $offsets = [];
+        $offset = 0;
 
         foreach ($tokens as $token) {
-            $tokenWidth = $this->measure($token, $font, $fontSize, $characterSpacing);
+            $offsets[] = $offset;
+            $offset += strlen($token);
+            $offsets[] = $offset;
+            ++$offset;
+        }
 
-            if ($currentText !== '') {
-                $candidateText = $currentText . ' ' . $token;
-                $candidateWidth = $characterSpacing === 0.0
-                    ? $currentWidth + $spaceWidth + $tokenWidth
-                    : $this->measure($candidateText, $font, $fontSize, $characterSpacing);
+        $positions = $this->positions($text, $font, $fontSize, $offsets);
 
-                if ($candidateWidth <= $width) {
-                    $currentText = $candidateText;
-                    $currentWidth = round($candidateWidth, 4);
+        // A word that is too wide for a line of its own is taken apart at its characters, which lie between the offsets of the whole text.
+        $wide = [];
+        $inside = [];
 
-                    continue;
-                }
-
-                $lines[] = new TextBlockLine($currentText, $currentWidth, 0.0);
-                $currentText = '';
-                $currentWidth = 0.0;
-            }
-
-            $segments = $this->splitOverlongToken($token, $width, $font, $fontSize, $characterSpacing);
-
-            foreach ($segments as $index => $segment) {
-                $segmentWidth = $this->measure($segment, $font, $fontSize, $characterSpacing);
-
-                if ($index < count($segments) - 1) {
-                    $lines[] = new TextBlockLine($segment, $segmentWidth, 0.0);
-
-                    continue;
-                }
-
-                $currentText = $segment;
-                $currentWidth = $segmentWidth;
+        for ($index = 0; $index < $count; ++$index) {
+            if ($positions->widthBetween($offsets[2 * $index], $offsets[2 * $index + 1], $characterSpacing) > $width) {
+                $wide[$index] = self::characterOffsets($tokens[$index], $offsets[2 * $index]);
+                array_push($inside, ...$wide[$index]);
             }
         }
 
-        if ($currentText !== '') {
-            $lines[] = new TextBlockLine($currentText, $currentWidth, 0.0);
+        if ($wide !== []) {
+            $all = [...$offsets, ...$inside];
+            sort($all);
+            $positions = $this->positions($text, $font, $fontSize, $all);
+        }
+
+        $lines = [];
+
+        for ($first = 0; $first < $count; $first = $last + 1) {
+            $start = $offsets[2 * $first];
+
+            // The pieces of a word that is too wide take lines of their own up to the last one, behind which the line goes on.
+            if (isset($wide[$first])) {
+                $pieces = self::pieces($wide[$first], $width, $positions, $characterSpacing);
+                $lastPiece = array_pop($pieces);
+
+                foreach ($pieces as [$from, $to]) {
+                    $lines[] = new TextBlockLine(substr($text, $from, $to - $from), $positions->widthBetween($from, $to, $characterSpacing), 0.0);
+                }
+
+                $start = $lastPiece[0];
+            }
+
+            $last = $first;
+
+            while ($last + 1 < $count && $positions->widthBetween($start, $offsets[2 * $last + 3], $characterSpacing) <= $width) {
+                ++$last;
+            }
+
+            $end = $offsets[2 * $last + 1];
+            $lines[] = new TextBlockLine(substr($text, $start, $end - $start), $positions->widthBetween($start, $end, $characterSpacing), 0.0);
         }
 
         return $lines;
     }
 
     /**
-     * @return list<string>
+     * The offsets of the start of every character of a word and of the end of the word, in rising order.
+     *
+     * @return list<int>
      */
-    private function splitOverlongToken(string $token, float $width, FontReference $font, float $fontSize, float $characterSpacing): array
+    private static function characterOffsets(string $word, int $start): array
     {
-        if ($this->measure($token, $font, $fontSize, $characterSpacing) <= $width) {
-            return [$token];
+        $offsets = [$start];
+
+        foreach (mb_str_split($word, 1, 'UTF-8') as $character) {
+            $start += strlen($character);
+            $offsets[] = $start;
         }
 
-        $characters = preg_split('//u', $token, -1, PREG_SPLIT_NO_EMPTY);
-
-        if ($characters === false || $characters === []) {
-            return [$token];
-        }
-
-        $segments = [];
-        $current = '';
-        $currentWidth = 0.0;
-
-        foreach ($characters as $character) {
-            $characterWidth = $this->measure($character, $font, $fontSize, $characterSpacing);
-
-            if ($current === '' && $characterWidth > $width) {
-                $segments[] = $character;
-
-                continue;
-            }
-
-            if ($current !== '') {
-                $candidateWidth = $characterSpacing === 0.0
-                    ? $currentWidth + $characterWidth
-                    : $this->measure($current . $character, $font, $fontSize, $characterSpacing);
-
-                if ($candidateWidth > $width) {
-                    $segments[] = $current;
-                    $current = $character;
-                    $currentWidth = $characterWidth;
-
-                    continue;
-                }
-
-                $current .= $character;
-                $currentWidth = round($candidateWidth, 4);
-
-                continue;
-            }
-
-            $current .= $character;
-            $currentWidth = round($currentWidth + $characterWidth, 4);
-        }
-
-        if ($current !== '') {
-            $segments[] = $current;
-        }
-
-        return $segments;
+        return $offsets;
     }
 
-    private function measure(string $text, FontReference $font, float $fontSize, float $characterSpacing): float
+    /**
+     * The pieces of a word that is too wide for the line: as many characters as fit into each, and a
+     * character that is too wide on its own as one.
+     *
+     * @param list<int> $characterOffsets in rising order, the first at the start of the word, the last behind it
+     * @param TextPositions $positions of the text the word lies in
+     *
+     * @return non-empty-list<array{0: int, 1: int}> the offset of the start and of the end of every piece
+     */
+    private static function pieces(array $characterOffsets, float $width, TextPositions $positions, float $characterSpacing): array
     {
-        return $this->textMeasurer->measure(new TextRun($text, $font), $fontSize, $characterSpacing);
+        $pieces = [];
+        $start = $characterOffsets[0];
+        $count = count($characterOffsets);
+
+        for ($index = 1; $index < $count; ++$index) {
+            $behind = $characterOffsets[$index - 1];
+
+            if ($positions->widthBetween($start, $characterOffsets[$index], $characterSpacing) <= $width) {
+                continue;
+            }
+
+            if ($start < $behind) {
+                $pieces[] = [$start, $behind];
+            }
+
+            $start = $behind;
+        }
+
+        $pieces[] = [$start, $characterOffsets[$count - 1]];
+
+        return $pieces;
+    }
+
+    /**
+     * @param list<int> $offsets byte offsets into the text, in rising order
+     */
+    private function positions(string $text, FontReference $font, float $fontSize, array $offsets): TextPositions
+    {
+        return $this->textMeasurer->positions(new TextRun($text, $font), $fontSize, $offsets);
     }
 
     private function lineOffset(TextBlockLine $line, float $width, TextAlignment $alignment): float

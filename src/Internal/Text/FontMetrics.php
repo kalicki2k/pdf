@@ -9,14 +9,14 @@ final readonly class FontMetrics
     /**
      * All vertical values are font units normalized to 1000 units per em.
      *
-     * @param list<int> $widthsByCode
+     * @param array<int, float> $widthsByCode the advance widths in thousandths of the em, not rounded
      * @param null|array{ascent:int, descent:int, lineGap:int} $hheaLineMetrics the line metrics of the `hhea` table, which a built-in font has none of
      * @param null|array{ascent:int, descent:int, lineGap:int} $typoLineMetrics the line metrics the font declares for typography
      * @param null|array{ascent:int, descent:int, lineGap:int} $winLineMetrics the line metrics the font declares for Windows
      */
     public function __construct(
         private array $widthsByCode,
-        private int $missingWidth,
+        private float $missingWidth,
         private int $ascent,
         private int $descent,
         private int $lineGap,
@@ -31,12 +31,15 @@ final readonly class FontMetrics
         private ?array $winLineMetrics = null
     ) {}
 
-    public function widthForCode(int $code): int
+    /**
+     * The advance width of a code in thousandths of the em, not rounded.
+     */
+    public function widthForCode(int $code): float
     {
         return $this->widthsByCode[$code] ?? $this->missingWidth;
     }
 
-    public function widthForCharCode(int $charCode): int
+    public function widthForCharCode(int $charCode): float
     {
         return $this->widthForCode($charCode);
     }

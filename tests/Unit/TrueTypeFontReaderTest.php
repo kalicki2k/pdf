@@ -64,6 +64,19 @@ final class TrueTypeFontReaderTest extends TestCase
         self::assertSame(29, $font->strikeoutThickness);
     }
 
+    public function testReadsAdvanceWidthsExactlyInThousandthsOfTheEm(): void
+    {
+        // 600 of 2048 units are 292.96875 thousandths of the em, and 500 are 244.140625.
+        $font = TrueTypeFontReader::fromPath(TrueTypeFixture::write('exact', [0x41 => 1], [500, 600], 2048));
+
+        self::assertSame([244.140625, 292.96875], $font->widthsByGlyphId);
+        self::assertSame(244.140625, $font->missingWidth);
+        self::assertSame(292.96875, $font->widthForGlyphId(1));
+
+        // A glyph the font lacks takes the width of glyph zero.
+        self::assertSame(244.140625, $font->widthForGlyphId(99));
+    }
+
     public function testALayoutEngineGivesAFontTheLineMetricsOfItsHheaTable(): void
     {
         $font = TrueTypeFontReader::fromPath(TrueTypeFixture::write('lines', [0x41 => 1], [500], 1000, [4], self::LINES));

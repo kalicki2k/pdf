@@ -23,4 +23,11 @@ final class FontUnitsTest extends TestCase
         self::assertSame(667, FontUnits::toThousandths(2, 3));
         self::assertSame(-667, FontUnits::toThousandths(-2, 3));
     }
+
+    public function testTheExactThousandthsAreNotRounded(): void
+    {
+        self::assertSame(500.0, FontUnits::inThousandths(500, 1000));
+        self::assertSame(73.2421875, FontUnits::inThousandths(150, 2048));
+        self::assertSame(-0.5, FontUnits::inThousandths(-1, 2000));
+    }
 }

@@ -51,9 +51,9 @@ final class FontFallbackDocumentOutputTest extends TestCase
         $document = new Document();
         $document->registerFallbackFont(self::NOTO_MONO);
 
-        // Helvetica 'A' is 667 wide, Noto Mono 'Ł' is 600 wide: 15.204 at 12 points.
-        self::assertEqualsWithDelta(15.204, $document->measureTextWidth('AŁ', 12.0), 0.0001);
-        self::assertEqualsWithDelta(15.404, $document->measureTextWidth('AŁ', 12.0, TextOptions::withCharacterSpacing(0.2)), 0.0001);
+        // Helvetica 'A' is 667 wide, Noto Mono 'Ł' is 600.09765625 wide: 15.205171875 at 12 points.
+        self::assertEqualsWithDelta(15.205171875, $document->measureTextWidth('AŁ', 12.0), 0.0001);
+        self::assertEqualsWithDelta(15.405171875, $document->measureTextWidth('AŁ', 12.0, TextOptions::withCharacterSpacing(0.2)), 0.0001);
     }
 
     public function testOutputTakesEmojiFromAFormat12FallbackFont(): void

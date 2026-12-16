@@ -10,7 +10,7 @@ final readonly class TrueTypeFontAsset
 {
     /**
      * @param array{0:int,1:int,2:int,3:int} $fontBBox
-     * @param list<int> $widthsByGlyphId
+     * @param list<float> $widthsByGlyphId the advance widths in thousandths of the em, not rounded
      * @param array<int, int> $glyphIdByCodePoint
      * @param null|array{ascent:int, descent:int, lineGap:int} $hheaLineMetrics the line metrics of the `hhea` table, per 1000 em
      * @param null|array{ascent:int, descent:int, lineGap:int} $typoLineMetrics the line metrics the font declares for typography in its `OS/2` table
@@ -39,7 +39,7 @@ final readonly class TrueTypeFontAsset
         public float $italicAngle,
         public int $flags,
         public int $stemV,
-        public int $missingWidth,
+        public float $missingWidth,
         public array $widthsByGlyphId,
         public array $glyphIdByCodePoint,
         private ?TrueTypeFontAsset $shapingSource = null,
@@ -64,7 +64,11 @@ final readonly class TrueTypeFontAsset
         return $this->glyphIdByCodePoint[$codePoint] ?? 0;
     }
 
-    public function widthForGlyphId(int $glyphId): int
+    /**
+     * The advance width of a glyph in thousandths of the em, not rounded, so that text is measured and drawn
+     * as a layout engine does it.
+     */
+    public function widthForGlyphId(int $glyphId): float
     {
         return $this->widthsByGlyphId[$glyphId] ?? $this->missingWidth;
     }

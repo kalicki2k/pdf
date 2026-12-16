@@ -12,8 +12,9 @@ final readonly class EncodedText
     /**
      * @param list<int> $codePoints the code points of the segment in text order
      * @param null|list<list<int>> $codePointsByCodeUnit the code points each code unit stands for; a ligature stands for several
-     * @param null|list<int> $kerning change of the advance after each code unit, per 1000 em
-     * @param null|list<int> $offsets horizontal shift before each code unit, per 1000 em
+     * @param null|list<float> $kerning change of the advance after each code unit, per 1000 em, not rounded
+     * @param null|list<float> $offsets horizontal shift before each code unit, per 1000 em, not rounded
+     * @param list<int> $textEnds for each code unit the offset in the text up to which it belongs: the text up to this offset shows the unit, and a shorter one does not
      */
     public function __construct(
         private FontReference $font,
@@ -23,7 +24,8 @@ final readonly class EncodedText
         private bool $hexEncoded = false,
         private ?array $codePointsByCodeUnit = null,
         private ?array $kerning = null,
-        private ?array $offsets = null
+        private ?array $offsets = null,
+        private array $textEnds = [],
     ) {}
 
     public function font(): FontReference
@@ -53,7 +55,7 @@ final readonly class EncodedText
     }
 
     /**
-     * @return list<int>
+     * @return list<float>
      */
     public function kerning(): array
     {
@@ -61,7 +63,7 @@ final readonly class EncodedText
     }
 
     /**
-     * @return list<int>
+     * @return list<float>
      */
     public function offsets(): array
     {
@@ -69,18 +71,25 @@ final readonly class EncodedText
     }
 
     /**
-     * Whether the glyphs of the segment do not simply follow their advance widths one after the other.
+     * The offset in the text up to which each code unit belongs: the text up to this offset shows the unit,
+     * and a shorter one does not. A unit that shows no character of its own belongs to the text up to the end
+     * of the unit before it.
+     *
+     * @return list<int>
+     */
+    public function textEnds(): array
+    {
+        return $this->textEnds;
+    }
+
+    /**
+     * Whether the glyphs of the segment do not simply follow their advance widths one after the other. An
+     * adjustment that a PDF states with two decimals does not count when it is smaller than half a hundredth.
      */
     public function hasAdjustments(): bool
     {
-        foreach ($this->kerning() as $kerning) {
-            if ($kerning !== 0) {
-                return true;
-            }
-        }
-
-        foreach ($this->offsets() as $offset) {
-            if ($offset !== 0) {
+        foreach ([...$this->kerning(), ...$this->offsets()] as $adjustment) {
+            if (abs($adjustment) >= 0.005) {
                 return true;
             }
         }

@@ -38,7 +38,7 @@ final class TrueTypeSubsetBuilderTest extends TestCase
         self::assertSame(12, self::readUInt32($cmap, 8));
         self::assertSame(4, self::readUInt16($cmap, 12));
         self::assertSame([0x41 => 1, 0x416 => 2], $subset->glyphIdByCodePoint);
-        self::assertSame([500, 600, 700], $subset->widthsByGlyphId);
+        self::assertSame([500.0, 600.0, 700.0], $subset->widthsByGlyphId);
     }
 
     public function testSubsetWithSupplementaryCodePointsAddsAFormat12Subtable(): void
@@ -92,7 +92,7 @@ final class TrueTypeSubsetBuilderTest extends TestCase
         $subset = (new TrueTypeSubsetBuilder())->build($font, [0x66 => 9, 0x69 => 9, 0x41 => 7], [5]);
 
         self::assertSame([0x41 => 1, 0x66 => 2, 0x69 => 2], $subset->glyphIdByCodePoint);
-        self::assertSame([500, 600, 700, 550], $subset->widthsByGlyphId);
+        self::assertSame([500.0, 600.0, 700.0, 550.0], $subset->widthsByGlyphId);
         self::assertSame($font, $subset->shapingFont());
         self::assertSame(1, $subset->glyphIdForShapedGlyph(7));
         self::assertSame(2, $subset->glyphIdForShapedGlyph(9));
@@ -113,7 +113,7 @@ final class TrueTypeSubsetBuilderTest extends TestCase
         $subset = (new TrueTypeSubsetBuilder())->build($font, [0xE9 => 0, 0x41 => 7]);
 
         self::assertSame([0x41 => 1, 0xE9 => 0], $subset->glyphIdByCodePoint);
-        self::assertSame([500, 600], $subset->widthsByGlyphId);
+        self::assertSame([500.0, 600.0], $subset->widthsByGlyphId);
     }
 
     private static function table(string $data, string $tag): string

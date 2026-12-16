@@ -90,7 +90,7 @@ Embedded font assets live separately under `Kalle\Pdf\Internal\Font`:
 - `GlyphClasses` reads the glyph classes of `GDEF`, which the lookup flags rely on
 - `ShapingEnvironment` holds what a font carries for shaping and drops a table that cannot be read
 - `GlyphRun` is the glyph sequence the lookups work on, with the characters every glyph stands for
-- `FontUnits` converts font units to thousandths of the font size
+- `FontUnits` converts font units to thousandths of the font size, exactly for the widths text is measured and drawn with and rounded for the values a PDF states as whole numbers
 
 Image metadata and format validation live under `Kalle\Pdf\Internal\Image`. That layer produces a shared internal `PdfImage` model while JPEG and PNG readers stay format-specific. `PngImageDecoder` handles the PNG variants that PDF cannot read from the PNG filter stream directly: interlaced rows and pixels carrying alpha.
 
@@ -143,7 +143,8 @@ Shaping sits inside that boundary and works on the tables of a font alone:
 Wrapped text blocks sit one level above that:
 
 - `TextBlockLayouter` consumes the shared measurement path and produces deterministic line definitions
-- wrapping is intentionally narrow: spaces, tabs and explicit newlines, plus deterministic character-based fallback splitting for overlong tokens
+- a paragraph is shaped once and `TextPositions` gives the width between any two offsets of it, so a line is as wide as its part of the paragraph with the kerning between its words; every segment states with `EncodedText::textEnds()` where each of its code units ends in the text, which is what places the glyphs on those offsets
+- wrapping is intentionally narrow: spaces, tabs and explicit newlines, plus deterministic character-based fallback splitting for overlong tokens on the offsets of the same shaping
 - `Page::drawTextBlock()` uses that layout result and then records ordinary text operations rather than introducing a separate PDF text-block writer path
 - optional text-block padding and box styling are computed at the page layer and lowered onto the existing rectangle operation path before the text operations are recorded
 - content width stays semantically separate from outer box width, so layout and box styling do not compete for the same measurement input

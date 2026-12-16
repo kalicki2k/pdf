@@ -13,7 +13,16 @@ final class FontUnits
     private function __construct() {}
 
     /**
-     * Rounds half a unit up, as shaping engines do, so that a negative half becomes the next larger number.
+     * The exact value in thousandths, which text is measured and drawn with, as a layout engine does it.
+     */
+    public static function inThousandths(int $value, int $unitsPerEm): float
+    {
+        return $value * 1000 / $unitsPerEm;
+    }
+
+    /**
+     * Rounds half a unit up, so that a negative half becomes the next larger number; for the values that a
+     * PDF states as whole thousandths.
      */
     public static function toThousandths(int $value, int $unitsPerEm): int
     {

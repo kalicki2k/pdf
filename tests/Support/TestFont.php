@@ -212,7 +212,7 @@ final class TestFont
      * @param array<string, string> $tables by tag
      * @param null|array<int, int> $glyphIds by code point
      *
-     * @return list<array{0: int, 1: int, 2: int}>
+     * @return list<array{0: int, 1: float, 2: float}>
      */
     public static function adjustments(array $tables, string $text, ?array $glyphIds = null, int $unitsPerEm = 1000): array
     {
@@ -248,7 +248,7 @@ final class TestFont
      * @param array<string, string> $tables by tag
      * @param null|array<int, int> $glyphIds by code point
      *
-     * @return list<array{0: int, 1: int, 2: int, 3: list<int>}> glyph, kerning, offset and code points
+     * @return list<array{0: int, 1: float, 2: float, 3: list<int>}> glyph, kerning, offset and code points
      */
     public static function shape(array $tables, string $text, ?array $glyphIds = null, int $unitsPerEm = 1000): array
     {

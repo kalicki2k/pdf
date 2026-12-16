@@ -128,19 +128,19 @@ final class ContentStreamBuilder
         $byteLength = $encodedText->codeUnitByteLength();
         $elements = [];
         $run = '';
-        $previousKerning = 0;
-        $previousOffset = 0;
+        $previousKerning = 0.0;
+        $previousOffset = 0.0;
 
         foreach ($encodedText->codeUnits() as $index => $codeUnit) {
             $move = $previousKerning + $offsets[$index] - $previousOffset;
 
-            if ($move !== 0) {
+            if (abs($move) >= 0.005) {
                 if ($run !== '') {
                     $elements[] = self::string($run, $hexEncoded);
                     $run = '';
                 }
 
-                $elements[] = (string) -$move;
+                $elements[] = PdfNumber::format(-$move);
             }
 
             $run .= pack($byteLength === 2 ? 'n' : 'C', $codeUnit);
@@ -153,8 +153,8 @@ final class ContentStreamBuilder
         }
 
         // A shifted glyph must not move the text that follows, so the pen returns to the end of the advances.
-        if ($previousOffset !== 0) {
-            $elements[] = (string) $previousOffset;
+        if (abs($previousOffset) >= 0.005) {
+            $elements[] = PdfNumber::format($previousOffset);
         }
 
         $this->lines[] = sprintf('[%s] TJ', implode(' ', $elements));

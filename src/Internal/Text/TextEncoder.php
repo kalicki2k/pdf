@@ -74,10 +74,16 @@ final class TextEncoder
         }
 
         $fallbackFonts = $this->fontAssets->fallbackFonts();
-        $codePoints = array_map(
-            static fn (string $character): int => mb_ord($character, 'UTF-8'),
-            $this->characters($textRun->text())
-        );
+        $charactersOfText = $this->characters($textRun->text());
+        $codePoints = [];
+        $textEnds = [];
+        $offset = 0;
+
+        foreach ($charactersOfText as $character) {
+            $codePoints[] = mb_ord($character, 'UTF-8');
+            $offset += strlen($character);
+            $textEnds[] = $offset;
+        }
 
         if ($codePoints === []) {
             return [];
@@ -100,8 +106,33 @@ final class TextEncoder
             ? array_map(static fn (int $codePoint): array => ['character' => $codePoint, 'codePoints' => [$codePoint]], $codePoints)
             : FontShaper::characters($this->embeddedFont($textFont), $codePoints);
         $encodedCharacters = [];
+        // A character ends where the last code point it stands for ends. The characters stand for the code
+        // points of the text in their order; characters that show no glyph lie between them, and the marks
+        // of a cluster change places.
+        $count = count($codePoints);
+        $behind = 0;
+        $consumed = 0;
 
         foreach ($characters as $character) {
+            // A part that carries no code points of its own ends where the character before it ends.
+            $textEnd = $textEnds[max($consumed - 1, 0)];
+
+            foreach ($character['codePoints'] as $codePoint) {
+                while ($behind < $count && $codePoints[$behind] !== $codePoint) {
+                    ++$behind;
+                }
+
+                if ($behind === $count) {
+                    // A mark that was passed ends where the cluster ends, and the search starts again behind the cluster.
+                    $behind = $consumed;
+                    continue;
+                }
+
+                $textEnd = $textEnds[$behind];
+                ++$behind;
+                $consumed = max($consumed, $behind);
+            }
+
             $font = $this->fontForCharacter($chain, $character['character']);
 
             if ($font === null) {
@@ -129,27 +160,28 @@ final class TextEncoder
                 $character['codePoints'] = [self::REPLACEMENT_CODE_POINT];
             }
 
-            $encodedCharacters[] = [$font, $character['codePoints']];
+            $encodedCharacters[] = [$font, $character['codePoints'], array_fill(0, count($character['codePoints']), $textEnd)];
         }
 
-        /** @var list<array{font: FontReference, codePoints: list<int>}> $groups */
+        /** @var list<array{font: FontReference, codePoints: list<int>, textEnds: list<int>}> $groups */
         $groups = [];
 
-        foreach ($encodedCharacters as [$font, $codePoints]) {
+        foreach ($encodedCharacters as [$font, $points, $ends]) {
             $lastGroup = $groups === [] ? null : $groups[count($groups) - 1];
 
             if ($lastGroup !== null && $lastGroup['font']->key() === $font->key()) {
-                array_push($lastGroup['codePoints'], ...$codePoints);
+                array_push($lastGroup['codePoints'], ...$points);
+                array_push($lastGroup['textEnds'], ...$ends);
                 $groups[count($groups) - 1] = $lastGroup;
 
                 continue;
             }
 
-            $groups[] = ['font' => $font, 'codePoints' => $codePoints];
+            $groups[] = ['font' => $font, 'codePoints' => $points, 'textEnds' => $ends];
         }
 
         return array_map(
-            fn (array $group): EncodedText => $this->createSegment($group['font'], $group['codePoints']),
+            fn (array $group): EncodedText => $this->createSegment($group['font'], $group['codePoints'], $group['textEnds']),
             $groups
         );
     }
@@ -165,10 +197,15 @@ final class TextEncoder
             return $text === '' ? [] : [WinAnsiEncoding::encode($text)];
         }
 
-        $codePoints = array_map(
-            static fn (string $character): int => mb_ord($character, 'UTF-8'),
-            $this->characters($text)
-        );
+        $codePoints = [];
+        $textEnds = [];
+        $offset = 0;
+
+        foreach ($this->characters($text) as $character) {
+            $codePoints[] = mb_ord($character, 'UTF-8');
+            $offset += strlen($character);
+            $textEnds[] = $offset;
+        }
 
         if ($codePoints === []) {
             return [];
@@ -186,7 +223,7 @@ final class TextEncoder
             }
         }
 
-        return [self::createSegment($font, $codePoints)];
+        return [self::createSegment($font, $codePoints, $textEnds)];
     }
 
     /**
@@ -213,8 +250,9 @@ final class TextEncoder
 
     /**
      * @param list<int> $codePoints
+     * @param list<int> $textEnds for each code point the offset in the text up to which it reaches
      */
-    private function createSegment(FontReference $font, array $codePoints): EncodedText
+    private function createSegment(FontReference $font, array $codePoints, array $textEnds): EncodedText
     {
         if ($font->isBuiltIn()) {
             $bytes = '';
@@ -223,7 +261,7 @@ final class TextEncoder
                 $bytes .= chr(WinAnsiEncoding::byteForCodePoint($codePoint) ?? 63);
             }
 
-            return new EncodedText($font, $bytes, $codePoints);
+            return new EncodedText($font, $bytes, $codePoints, 1, false, null, null, null, $textEnds);
         }
 
         $embeddedFont = $this->embeddedFont($font);
@@ -232,16 +270,41 @@ final class TextEncoder
         $kerning = [];
         $offsets = [];
         $allCodePoints = [];
+        $unitTextEnds = [];
+        $count = count($codePoints);
+        // The glyphs stand for the code points in their order. A code point that no glyph shows, such as a soft
+        // hyphen, is passed, and the marks of a cluster change places.
+        $behind = 0;
+        $consumed = 0;
+        $textEnd = $textEnds[0];
 
         foreach (FontShaper::shape($embeddedFont->shapingFont(), $codePoints) as $glyph) {
+            foreach ($glyph->codePoints as $codePoint) {
+                while ($behind < $count && $codePoints[$behind] !== $codePoint) {
+                    ++$behind;
+                }
+
+                if ($behind === $count) {
+                    // A mark that was passed ends where the cluster ends, and the search starts again behind the cluster.
+                    $behind = $consumed;
+                    continue;
+                }
+
+                $textEnd = $textEnds[$behind];
+                ++$behind;
+                $consumed = max($consumed, $behind);
+            }
+
             $bytes .= pack('n', $embeddedFont->glyphIdForShapedGlyph($glyph->glyphId));
             array_push($allCodePoints, ...$glyph->codePoints);
             $codePointsByCodeUnit[] = $glyph->codePoints;
             $kerning[] = $glyph->kerning;
             $offsets[] = $glyph->offset;
+            // A glyph that shows no code point of its own ends where the glyph before it ends.
+            $unitTextEnds[] = $textEnd;
         }
 
-        return new EncodedText($font, $bytes, $allCodePoints, 2, true, $codePointsByCodeUnit, $kerning, $offsets);
+        return new EncodedText($font, $bytes, $allCodePoints, 2, true, $codePointsByCodeUnit, $kerning, $offsets, $unitTextEnds);
     }
 
     /**

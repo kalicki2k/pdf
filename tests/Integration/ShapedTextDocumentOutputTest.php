@@ -147,6 +147,26 @@ final class ShapedTextDocumentOutputTest extends TestCase
         self::assertStringContainsString('/W [ 1 [600] 2 [600] ]', $output);
     }
 
+    public function testAFontOfAnotherNumberOfUnitsPerEmStatesItsWidthsAndKerningExactly(): void
+    {
+        // The font has 2048 units per em: its glyphs of 600 units are 292.96875 thousandths of the em wide and
+        // it kerns A and B by 150 units, which are 73.2421875 thousandths. A PDF states both with two decimals.
+        $kerning = Font::kerning([[Font::A, Font::B, -150]]);
+        $tables = ['GPOS' => Font::positioning(['kern' => ['pair' => $kerning]])];
+        $document = new Document();
+        $font = $document->registerFont(Font::write($tables, null, 2048));
+        $document->addPage()->drawText('AB', 50, 780, 12.0, TextOptions::withFont($font));
+
+        $output = $document->output();
+
+        self::assertSame("BT\n/F1 12 Tf\n50 780 Td\n[<0001> 73.24 <0002>] TJ\nET\n", self::contentStream($output));
+        self::assertStringContainsString('/W [ 1 [292.97] 2 [292.97] ]', $output);
+
+        // The text is measured with the exact widths, stated in points with four decimals: 512.6953125 thousandths
+        // of the font size are 6.15234375 points.
+        self::assertEqualsWithDelta(6.15234375, $document->measureTextWidth('AB', 12.0, TextOptions::withFont($font)), 0.0001);
+    }
+
     public function testTwoCharactersThatOneGlyphShowsDoNotConflict(): void
     {
         // A space and a no-break space that the font shows with one glyph.

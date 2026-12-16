@@ -948,7 +948,7 @@ final class PdfWriter
             '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /%s /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor %d 0 R /DW %d /W [ %s ] /CIDToGIDMap /Identity >>',
             $font->postScriptName,
             $descriptorObjectId,
-            $font->missingWidth,
+            (int) round($font->missingWidth),
             $this->buildEmbeddedWidthArray($font, $usage)
         );
     }
@@ -968,7 +968,7 @@ final class PdfWriter
             $font->descent,
             $font->capHeight,
             $font->stemV,
-            $font->missingWidth,
+            (int) round($font->missingWidth),
             $fontFileObjectId
         );
     }
@@ -1254,6 +1254,10 @@ final class PdfWriter
         return $characters;
     }
 
+    /**
+     * The widths of every glyph that is drawn. They are not rounded, because a viewer places the glyphs by
+     * them, so they are written with their hundredths where they have them.
+     */
     private function buildEmbeddedWidthArray(TrueTypeFontAsset $font, FontTextUsage $usage): string
     {
         $entries = [];
@@ -1262,7 +1266,7 @@ final class PdfWriter
         sort($glyphIds);
 
         foreach ($glyphIds as $glyphId) {
-            $entries[] = sprintf('%d [%d]', $glyphId, $font->widthForGlyphId($glyphId));
+            $entries[] = sprintf('%d [%s]', $glyphId, PdfNumber::format($font->widthForGlyphId($glyphId)));
         }
 
         return implode(' ', $entries);

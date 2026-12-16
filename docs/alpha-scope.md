@@ -85,6 +85,7 @@ This document describes the current release scope without roadmap promises.
 - Text-block width and line height must be positive finite numbers.
 - Text-block padding values must be non-negative finite numbers.
 - Text blocks wrap on spaces, tabs and explicit newlines with deterministic token splitting for overlong words.
+- A line of a text block is as wide as its part of the paragraph shaped in one piece, so the kerning between the words counts for the break; the advance widths and the kerning of a font are not rounded.
 - Text-block box styling does not change the meaning of the content width.
 - Text-block fragment height is interpreted as outer height, including padding when present.
 - Document-level text flow reuses the fragment path and auto-created continuation pages reuse the start page size.

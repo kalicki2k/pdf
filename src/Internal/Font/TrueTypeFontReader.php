@@ -52,11 +52,13 @@ final class TrueTypeFontReader
         $os2 = $this->readOs2Table($data, $tables);
 
         $unitsPerEm = $head['unitsPerEm'];
+
+        // The widths stay exact: text is measured and drawn with them, and a PDF carries them as they are.
         $widthsByGlyphId = array_map(
-            fn (int $width): int => $this->scaleMetric($width, $unitsPerEm),
+            static fn (int $width): float => FontUnits::inThousandths($width, $unitsPerEm),
             $widths
         );
-        $missingWidth = $widthsByGlyphId[0] ?? 0;
+        $missingWidth = $widthsByGlyphId[0] ?? 0.0;
         $glyphIdByCodePoint = $cmap['format'] === 12
             ? $this->buildGlyphIdMapFromGroups($data, $cmap['groupsOffset'], $cmap['numGroups'])
             : $this->buildGlyphIdMapFromSegments($data, $cmap);
