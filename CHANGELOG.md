@@ -6,7 +6,19 @@ The project uses a simple changelog with explicit alpha scope notes instead of r
 
 ## [Unreleased]
 
-## [0.1.0-alpha1] - 2026-12-16
+## [0.1.0-alpha2] - 2026-12-16
+
+### Changed
+
+- The advance widths and the kerning of an embedded font are no longer rounded to thousandths of the font size: text is measured with the exact values, a PDF states the widths with their hundredths in `/W` and the kerning with two decimals in the text array, and a viewer places the glyphs where the measurement put them
+- Text blocks shape a paragraph in one piece, as a layout engine does, and break the lines by the shaped width of each line, so the kerning between the words counts for the break and for the alignment; before, the widths of the words were added up and a line could be up to two points wider than it was drawn
+- PNG rows that the library decodes, those with alpha or interlacing, are deflated as they are and as their difference to the row above, and the smaller stream is kept; photographs with alpha take about a fifth to a quarter less space and flat images stay as they are. A stream whose rows stay as they are is written without `DecodeParms`; before, the color rows carried a filter type of none before every row
+
+### Fixed
+
+- Shaping grew quadratically with the length of a text, because the glyphs were copied before every glyph for the case that a lookup cannot be read; the copy is taken once per lookup, which makes a text of 16,000 characters three times faster
+
+## [0.1.0-alpha1] - 2026-12-15
 
 ### Added
 
@@ -58,9 +70,6 @@ The project uses a simple changelog with explicit alpha scope notes instead of r
 ### Changed
 
 - The ascent, descent and line gap of an embedded font are the set the font asks for by its `USE_TYPO_METRICS` flag, otherwise those of its `hhea` table, and where `hhea` names no ascent and no descent, the Windows ones, as HarfBuzz gives them. Before, the typographic values of `OS/2` were taken regardless of the flag, which gave fonts such as Roboto, Lato, Liberation Sans and DejaVu Sans lines of another height than a layout engine gives them. The font descriptor of the PDF carries the same values.
-- The advance widths and the kerning of an embedded font are no longer rounded to thousandths of the font size: text is measured with the exact values, a PDF states the widths with their hundredths in `/W` and the kerning with two decimals in the text array, and a viewer places the glyphs where the measurement put them
-- Text blocks shape a paragraph in one piece, as a layout engine does, and break the lines by the shaped width of each line, so the kerning between the words counts for the break and for the alignment; before, the widths of the words were added up and a line could be up to two points wider than it was drawn
-- PNG rows that the library decodes, those with alpha or interlacing, are deflated as they are and as their difference to the row above, and the smaller stream is kept; photographs with alpha take about a fifth to a quarter less space and flat images stay as they are. A stream whose rows stay as they are is written without `DecodeParms`; before, the color rows carried a filter type of none before every row
 
 ### Fixed
 
@@ -68,7 +77,6 @@ The project uses a simple changelog with explicit alpha scope notes instead of r
 - Empty text no longer makes `Document::output()` fail with a missing `/ToUnicode` mapping when no other text uses the same font
 - Glyph tables of fonts with a `cmap` format 4 subtable are built from the segments instead of probing all 65536 code points, which cuts a typical font registration from about 165 ms to below 1 ms
 - A soft hyphen no longer shows the hyphen glyph of a font in the middle of a word
-- Shaping grew quadratically with the length of a text, because the glyphs were copied before every glyph for the case that a lookup cannot be read; the copy is taken once per lookup, which makes a text of 16,000 characters three times faster
 
 ### Supported in This Alpha
 
