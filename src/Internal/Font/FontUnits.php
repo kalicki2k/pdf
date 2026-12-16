@@ -15,7 +15,7 @@ final class FontUnits
     /**
      * The exact value in thousandths, which text is measured and drawn with, as a layout engine does it.
      */
-    public static function inThousandths(int $value, int $unitsPerEm): float
+    public static function inThousandths(int|float $value, int $unitsPerEm): float
     {
         return $value * 1000 / $unitsPerEm;
     }

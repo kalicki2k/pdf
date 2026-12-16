@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kalle\Pdf\Internal\Font;
 
+use Kalle\Pdf\Exception\InvalidFontException;
 use Kalle\Pdf\UnsupportedTextBehavior;
 use LogicException;
 
@@ -15,41 +16,96 @@ final class FontAssetStore
     /** @var array<string, TrueTypeFontAsset> */
     private array $fonts = [];
 
+    /** @var array<string, string> the bytes of each font file by its path, read once for all instances of a variable font */
+    private array $files = [];
+
     /** @var list<FontAssetReference> */
     private array $fallbackFonts = [];
 
     private UnsupportedTextBehavior $unsupportedTextBehavior = UnsupportedTextBehavior::Fail;
 
-    public function resolvePath(string $path, ?CharacterRanges $characterRanges = null): FontAssetReference
+    /** @var array<string, array<string, array{minimum:float, default:float, maximum:float, hidden:bool}>> the variation axes of each file by its path */
+    private array $variationAxes = [];
+
+    /**
+     * A file at the location that the values on its axes name, see {@see TrueTypeFontReader::fromData()}.
+     */
+    public function resolvePath(string $path, ?CharacterRanges $characterRanges = null, ?VariationAxisValues $axisValues = null): FontAssetReference
     {
         $resolvedPath = realpath($path);
+        $registration = $resolvedPath === false ? null : $this->registrationKey($resolvedPath, $characterRanges, $axisValues);
 
-        if ($resolvedPath !== false && isset($this->pathKeys[$this->registrationKey($resolvedPath, $characterRanges)])) {
-            return new FontAssetReference($this->pathKeys[$this->registrationKey($resolvedPath, $characterRanges)]);
+        if ($registration !== null && isset($this->pathKeys[$registration])) {
+            return new FontAssetReference($this->pathKeys[$registration]);
         }
 
-        $font = TrueTypeFontReader::fromPath($path, $characterRanges);
+        $font = $this->read($path, $characterRanges, $axisValues);
         $this->fonts[$font->key] ??= $font;
-        $this->pathKeys[$this->registrationKey($font->path, $font->characterRanges)] = $font->key;
-
-        return new FontAssetReference($font->key);
-    }
-
-    public function importAsset(TrueTypeFontAsset $font): FontAssetReference
-    {
-        $this->fonts[$font->key] ??= $font;
-        $this->pathKeys[$this->registrationKey($font->path, $font->characterRanges)] = $font->key;
+        $this->pathKeys[$this->registrationKey($font->path, $font->characterRanges, $axisValues)] = $font->key;
 
         return new FontAssetReference($font->key);
     }
 
     /**
-     * A file is registered under its path and its character ranges: under other ranges it shows other
-     * characters and is another font.
+     * @throws InvalidFontException
      */
-    private function registrationKey(string $path, ?CharacterRanges $characterRanges): string
+    private function read(string $path, ?CharacterRanges $characterRanges, ?VariationAxisValues $axisValues): TrueTypeFontAsset
     {
-        return $path . "\0" . $characterRanges?->key();
+        $resolvedPath = realpath($path);
+
+        if ($resolvedPath === false || !is_file($resolvedPath)) {
+            throw new InvalidFontException(sprintf('Font file not found: "%s".', $path));
+        }
+
+        // The file is read once; every instance of a variable font is cut from the same bytes in memory.
+        $data = $this->files[$resolvedPath] ?? file_get_contents($resolvedPath);
+
+        if ($data === false) {
+            throw new InvalidFontException(sprintf('Unable to read font file: "%s".', $resolvedPath));
+        }
+
+        $this->files[$resolvedPath] = $data;
+
+        return TrueTypeFontReader::fromData($resolvedPath, $data, $characterRanges, $axisValues?->values() ?? []);
+    }
+
+    public function importAsset(TrueTypeFontAsset $font): FontAssetReference
+    {
+        $this->fonts[$font->key] ??= $font;
+        $this->pathKeys[$this->registrationKey(
+            $font->path,
+            $font->characterRanges,
+            $font->instance === null ? null : VariationAxisValues::ofValues($font->instance->location()->axisValues())
+        )] = $font->key;
+
+        return new FontAssetReference($font->key);
+    }
+
+    /**
+     * The variation axes of a registered font, by tag; a font that is not variable has none.
+     *
+     * @return array<string, array{minimum:float, default:float, maximum:float, hidden:bool}>
+     */
+    public function variationAxesOf(TrueTypeFontAsset $font): array
+    {
+        $path = $font->shapingFont()->path;
+
+        if (!isset($this->variationAxes[$path])) {
+            $axes = VariationAxes::load(OpenTypeReader::forFont($font->shapingFont()->data));
+            $this->variationAxes[$path] = $axes?->describe() ?? [];
+        }
+
+        return $this->variationAxes[$path];
+    }
+
+    /**
+     * A file is registered under its path, its character ranges and the values on its axes: under other
+     * ranges it shows other characters, and at other values it is another font.
+     *
+     */
+    private function registrationKey(string $path, ?CharacterRanges $characterRanges, ?VariationAxisValues $axisValues): string
+    {
+        return $path . "\0" . $characterRanges?->key() . "\0" . $axisValues?->key();
     }
 
     public function fontFor(FontAssetReference $reference): TrueTypeFontAsset

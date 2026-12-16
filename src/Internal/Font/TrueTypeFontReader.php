@@ -9,7 +9,10 @@ use Kalle\Pdf\Exception\UnsupportedFontException;
 
 final class TrueTypeFontReader
 {
-    public static function fromPath(string $path, ?CharacterRanges $characterRanges = null): TrueTypeFontAsset
+    /**
+     * @param array<string, float> $axisValues the value on each axis of a variable font, by tag, see {@see fromData()}
+     */
+    public static function fromPath(string $path, ?CharacterRanges $characterRanges = null, array $axisValues = []): TrueTypeFontAsset
     {
         $resolvedPath = realpath($path);
 
@@ -23,10 +26,31 @@ final class TrueTypeFontReader
             throw new InvalidFontException(sprintf('Unable to read font file: "%s".', $resolvedPath));
         }
 
-        return (new self())->parse($resolvedPath, $data, $characterRanges);
+        return self::fromData($resolvedPath, $data, $characterRanges, $axisValues);
     }
 
-    private function parse(string $path, string $data, ?CharacterRanges $characterRanges): TrueTypeFontAsset
+    /**
+     * Reads a font whose file is already in memory, which spares reading it again for every instance of a
+     * variable font.
+     *
+     * A variable font is registered with the value on each of its axes; the font that comes out stands at that
+     * location, as a browser shows it with these settings: its advances, metrics and outlines carry the
+     * variation, and its layout is the one that applies there. Without values it is its default instance.
+     *
+     * @param array<string, float> $axisValues the value on each axis in the units of the font, by tag, such as `['wght' => 700.0, 'opsz' => 10.6667]`; an axis without a value stands at its default, and a value beyond the range of its axis is limited to it
+     *
+     * @throws InvalidFontException
+     * @throws UnsupportedFontException
+     */
+    public static function fromData(string $path, string $data, ?CharacterRanges $characterRanges = null, array $axisValues = []): TrueTypeFontAsset
+    {
+        return (new self())->parse($path, $data, $characterRanges, $axisValues);
+    }
+
+    /**
+     * @param array<string, float> $axisValues the value on each axis, by tag
+     */
+    private function parse(string $path, string $data, ?CharacterRanges $characterRanges, array $axisValues): TrueTypeFontAsset
     {
         $sfntVersion = substr($data, 0, 4);
 
@@ -50,15 +74,29 @@ final class TrueTypeFontReader
         $cmap = $this->readCmap($data, $tables);
         $post = $this->readPostTable($data, $tables);
         $os2 = $this->readOs2Table($data, $tables);
-
         $unitsPerEm = $head['unitsPerEm'];
+        $instance = $this->instance(OpenTypeReader::forFont($data), $axisValues, $unitsPerEm);
+        $post = $this->varied($post, $instance, ['underlinePosition' => 'undo', 'underlineThickness' => 'unds']);
+        $os2 = $os2 === null ? null : $this->varied($os2, $instance, [
+            'typoAscent' => 'hasc',
+            'typoDescent' => 'hdsc',
+            'typoLineGap' => 'hlgp',
+            'winAscent' => 'hcla',
+            'winDescent' => 'hcld',
+            'xHeight' => 'xhgt',
+            'capHeight' => 'cpht',
+            'strikeoutSize' => 'strs',
+            'strikeoutPosition' => 'stro',
+        ]);
 
         // The widths stay exact: text is measured and drawn with them, and a PDF carries them as they are.
         $widthsByGlyphId = array_map(
             static fn (int $width): float => FontUnits::inThousandths($width, $unitsPerEm),
             $widths
         );
-        $missingWidth = $widthsByGlyphId[0] ?? 0.0;
+        // The widths of an instance are worked out glyph by glyph, for those a text shows.
+        $missingWidth = $instance?->width(0) ?? ($widthsByGlyphId[0] ?? 0.0);
+        $widthsByGlyphId = $instance === null ? $widthsByGlyphId : [];
         $glyphIdByCodePoint = $cmap['format'] === 12
             ? $this->buildGlyphIdMapFromGroups($data, $cmap['groupsOffset'], $cmap['numGroups'])
             : $this->buildGlyphIdMapFromSegments($data, $cmap);
@@ -100,6 +138,17 @@ final class TrueTypeFontReader
             'lineGap' => 0,
         ];
         $line = self::lineMetrics($hheaLine, $typoLine, $winLine, $os2['useTypoMetrics'] ?? false);
+        $weightClass = $instance?->axisValue('wght') ?? $os2['weightClass'] ?? 400;
+
+        if ($instance !== null && $line !== $typoLine) {
+            // A rasterizer takes the line metrics of the `hhea` table, or of a set that `hhea` names neither,
+            // and moves them by the deltas that the font states for its typographic ones.
+            $line = [
+                'ascent' => $line['ascent'] + $this->scaleMetric($instance->metricDelta('hasc'), $unitsPerEm),
+                'descent' => $line['descent'] + $this->scaleMetric($instance->metricDelta('hdsc'), $unitsPerEm),
+                'lineGap' => $line['lineGap'] + $this->scaleMetric($instance->metricDelta('hlgp'), $unitsPerEm),
+            ];
+        }
         $capHeight = isset($os2['capHeight']) ? $this->scaleMetric($os2['capHeight'], $unitsPerEm) : ($typoLine ?? $hheaLine)['ascent'];
         $fontBBox = [
             $this->scaleMetric($head['xMin'], $unitsPerEm),
@@ -107,7 +156,7 @@ final class TrueTypeFontReader
             $this->scaleMetric($head['xMax'], $unitsPerEm),
             $this->scaleMetric($head['yMax'], $unitsPerEm),
         ];
-        $stemV = max(80, (int) round(($os2['weightClass'] ?? 400) / 5));
+        $stemV = max(80, (int) round($weightClass / 5));
         $xHeight = isset($os2['xHeight']) ? $this->scaleMetric($os2['xHeight'], $unitsPerEm) : null;
         $underlineThickness = ($post['underlineThickness'] ?? 0) > 0
             ? $this->scaleMetric($post['underlineThickness'], $unitsPerEm)
@@ -123,11 +172,14 @@ final class TrueTypeFontReader
             : intdiv($xHeight ?? $capHeight, 2);
 
         return new TrueTypeFontAsset(
-            // The same file under other ranges shows other characters and is another font.
-            key: hash('sha256', $data) . ($characterRanges === null ? '' : '.' . $characterRanges->key()),
+            // The same file under other ranges shows other characters, and at another location of its axes it
+            // is another font.
+            key: hash('sha256', $data)
+                . ($characterRanges === null ? '' : '.' . $characterRanges->key())
+                . ($instance === null ? '' : '.' . $instance->location()->key()),
             path: $path,
             data: $data,
-            postScriptName: $postScriptName,
+            postScriptName: $postScriptName . ($instance?->location()->suffix() ?? ''),
             fontBBox: $fontBBox,
             ascent: $line['ascent'],
             descent: $line['descent'],
@@ -146,9 +198,73 @@ final class TrueTypeFontReader
             stemV: $stemV,
             missingWidth: $missingWidth,
             widthsByGlyphId: $widthsByGlyphId,
+            glyphCount: $maxp['numGlyphs'],
             glyphIdByCodePoint: $glyphIdByCodePoint,
-            characterRanges: $characterRanges
+            characterRanges: $characterRanges,
+            instance: $instance
         );
+    }
+
+    /**
+     * The font at the location that the values name, or null when it stands at its default instance, which is
+     * the font as it is.
+     *
+     * @param array<string, float> $axisValues
+     */
+    private function instance(OpenTypeReader $reader, array $axisValues, int $unitsPerEm): ?FontInstance
+    {
+        if ($axisValues === []) {
+            return null;
+        }
+
+        $axes = VariationAxes::load($reader);
+
+        if ($axes === null) {
+            throw new UnsupportedFontException('The font is not a variable font and has no axes to set a value on.');
+        }
+
+        foreach (array_keys($axisValues) as $tag) {
+            if (!$axes->has((string) $tag)) {
+                throw new InvalidFontException(sprintf('The font has no variation axis "%s".', $tag));
+            }
+        }
+
+        $location = $axes->locate($axisValues);
+
+        return $location->isDefault() ? null : FontInstance::load($reader, $location, count($axes->describe()), $unitsPerEm);
+    }
+
+    /**
+     * The values a table states with the deltas added that the `MVAR` table gives them at the location, each
+     * kept in the 16 bits the table holds it in.
+     *
+     * @template T of array<string, mixed>
+     *
+     * @param T $values
+     * @param array<string, string> $tags the tag of the `MVAR` entry of each value, by its name
+     *
+     * @return T
+     */
+    private function varied(array $values, ?FontInstance $instance, array $tags): array
+    {
+        if ($instance === null) {
+            return $values;
+        }
+
+        /** @var array<string, int> $moved the values the location changes */
+        $moved = [];
+
+        foreach ($tags as $name => $tag) {
+            $value = $values[$name] ?? null;
+
+            if (is_int($value) || is_float($value)) {
+                $moved[$name] = ((int) $value + $instance->metricDelta($tag)) & 0xFFFF;
+                $moved[$name] = $moved[$name] >= 0x8000 ? $moved[$name] - 0x10000 : $moved[$name];
+            }
+        }
+
+        /** @var T */
+        return array_replace($values, $moved);
     }
 
     /**

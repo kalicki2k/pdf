@@ -18,6 +18,7 @@ composer install
 php examples/hello_world.php
 php examples/color_and_fill.php
 php examples/embedded_font.php
+php examples/variable_font.php
 php examples/text_block.php
 php examples/text_block_fragments.php
 php examples/text_flow.php
@@ -49,6 +50,17 @@ This example shows the additive embedded-font path:
 - mixed built-in Helvetica and embedded TrueType text in one document
 
 It uses the repository test fixture `tests/Fixtures/fonts/NotoMono-Regular.ttf`, which is included under the SIL Open Font License 1.1.
+
+## `variable_font.php`
+
+This example shows instances of a variable font:
+
+- `Document::registerFont(...)` with the values on the axes of the font, once per location
+- `Document::fontVariationAxes(...)`
+- `Document::measureTextWidth(...)` at each location
+- the same text drawn at three weights of one file, each an embedded font program of its own
+
+It uses the repository test fixture `tests/Fixtures/fonts/NotoSans-Variable-Subset.ttf`, which is included under the SIL Open Font License 1.1.
 
 ## `color_and_fill.php`
 

@@ -6,6 +6,7 @@ namespace Kalle\Pdf\Tests\Support;
 
 use Kalle\Pdf\Internal\Font\FontAssetStore;
 use Kalle\Pdf\Internal\Font\TrueTypeFontAsset;
+use Kalle\Pdf\Internal\Font\TrueTypeFontReader;
 use Kalle\Pdf\Internal\Text\FontShaper;
 
 /**
@@ -175,8 +176,10 @@ final class TestFont
      *
      * @param array<string, string> $tables by tag, such as GSUB, GPOS, GDEF and `kern`
      * @param null|array<int, int> $glyphIds by code point; those of {@see $GLYPH_IDS} when null
+     * @param null|list<string> $outlines the data of each glyph of the `glyf` table, by glyph id; the glyphs have none without them
+     * @param null|array{ascent:int, descent:int, lineGap:int, capHeight:int, xHeight:int, strikeoutPosition:int, strikeoutThickness:int, underlinePosition:int, underlineThickness:int, useTypoMetrics?:bool, hhea?:array{ascent:int, descent:int, lineGap:int}, win?:array{ascent:int, descent:int}} $vertical the vertical values, which go into the `OS/2` and `post` tables
      */
-    public static function write(array $tables = [], ?array $glyphIds = null, int $unitsPerEm = 1000): string
+    public static function write(array $tables = [], ?array $glyphIds = null, int $unitsPerEm = 1000, ?array $outlines = null, ?array $vertical = null): string
     {
         $glyphIds ??= self::GLYPH_IDS;
         $widths = self::WIDTHS;
@@ -186,7 +189,20 @@ final class TestFont
             $widths[] = 600;
         }
 
-        return TrueTypeFixture::write('TestFont', $glyphIds, $widths, $unitsPerEm, [4], null, $tables);
+        return TrueTypeFixture::write('TestFont', $glyphIds, $widths, $unitsPerEm, [4], $vertical, $tables, $outlines);
+    }
+
+    /**
+     * A font of the test glyphs at a place on the axes of a variable font.
+     *
+     * @param array<string, string> $tables by tag
+     * @param array<string, float> $axisValues by tag; without them the font is its default instance
+     * @param null|list<string> $outlines the data of each glyph, by glyph id
+     * @param null|array{ascent:int, descent:int, lineGap:int, capHeight:int, xHeight:int, strikeoutPosition:int, strikeoutThickness:int, underlinePosition:int, underlineThickness:int, useTypoMetrics?:bool, hhea?:array{ascent:int, descent:int, lineGap:int}, win?:array{ascent:int, descent:int}} $vertical the vertical values, which go into the `OS/2` and `post` tables
+     */
+    public static function variableFont(array $tables, array $axisValues = [], ?array $outlines = null, ?array $vertical = null): TrueTypeFontAsset
+    {
+        return TrueTypeFontReader::fromPath(self::write($tables, null, 1000, $outlines, $vertical), null, $axisValues);
     }
 
     /**

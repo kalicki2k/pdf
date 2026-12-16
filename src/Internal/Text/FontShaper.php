@@ -403,7 +403,7 @@ final class FontShaper
     {
         $run = new GlyphRun(
             $environment->classes,
-            count($font->widthsByGlyphId) - 1,
+            $font->lastGlyphId(),
             $environment->recognizeMarksByUnicode ? UnicodeNormalization::isMark(...) : null
         );
 

@@ -18,7 +18,7 @@ final class GlyphPositioning
     /** @var array<int, true> */
     private array $disabledLookups = [];
 
-    /** @var array<int, array<int, array{0:int,1:int,2:int,3:int}>> */
+    /** @var array<int, array<int, array{0:float,1:float,2:float,3:float}>> for each pair set, by its offset, the values of its pairs */
     private array $pairValuesBySet = [];
 
     /** The lookup type of the extension, which points at the subtable of another type. */
@@ -33,14 +33,18 @@ final class GlyphPositioning
 
     private function __construct(
         private readonly OpenTypeReader $reader,
-        private readonly OpenTypeLayoutTable $table
+        private readonly OpenTypeLayoutTable $table,
+        private readonly ?EvaluatedVariationStore $positioningStore
     ) {}
 
-    public static function load(OpenTypeReader $fontReader): ?self
+    /**
+     * @param null|EvaluatedVariationStore $positioningStore the variation store of the `GDEF` table at the location of the instance, which the variation indexes of the value records point into
+     */
+    public static function load(OpenTypeReader $fontReader, ?VariationLocation $location = null, ?EvaluatedVariationStore $positioningStore = null): ?self
     {
-        $table = OpenTypeLayoutTable::load($fontReader, 'GPOS');
+        $table = OpenTypeLayoutTable::load($fontReader, 'GPOS', $location, $positioningStore);
 
-        return $table === null ? null : new self($table->reader(), $table);
+        return $table === null ? null : new self($table->reader(), $table, $positioningStore);
     }
 
     public function table(): OpenTypeLayoutTable
@@ -164,7 +168,7 @@ final class GlyphPositioning
             $offset = $subtable + 8 + ($coverageIndex * self::valueLength($format));
         }
 
-        [$placement, $advance] = $this->value($offset, $format);
+        [$placement, $advance] = $this->value($subtable, $offset, $format);
 
         $run->move($index, $placement, $advance);
 
@@ -224,9 +228,10 @@ final class GlyphPositioning
 
             $record = $subtable + 16 + (($firstClass * $secondClassCount + $secondClass) * (self::valueLength($firstFormat) + self::valueLength($secondFormat)));
 
+            // The device tables of a record lie behind the subtable, wherever the record stands.
             $values = [
-                ...$this->value($record, $firstFormat),
-                ...$this->value($record + self::valueLength($firstFormat), $secondFormat),
+                ...$this->value($subtable, $record, $firstFormat),
+                ...$this->value($subtable, $record + self::valueLength($firstFormat), $secondFormat),
             ];
         }
 
@@ -283,46 +288,91 @@ final class GlyphPositioning
     }
 
     /**
-     * A value record holds one 16-bit field per bit that is set in its format, of which only the horizontal
-     * placement and the horizontal advance are read.
+     * A value record holds one 16-bit field per bit that is set in its format, of which the horizontal
+     * placement and the horizontal advance are read. Behind the four values come the offsets of the tables
+     * that vary them: the horizontal ones add how much the location of an instance of a variable font moves
+     * them, each rounded to whole font units as a shaper rounds it at the size of the em.
+     *
+     * @param int $base the table the offsets of the record count from, which is the subtable it lies in
      *
      * @return array{0:int,1:int} horizontal placement and horizontal advance
      */
-    private function value(int $offset, int $format): array
+    /**
+     * The placement and the advance a value record names, for the first and for the second glyph of a pair.
+     * Its device tables count from the table the record lies in: the subtable, or the pair set of a subtable
+     * that lists its pairs.
+     *
+     * @return array{0:float, 1:float}
+     */
+    private function value(int $base, int $offset, int $format): array
     {
         $reader = $this->reader;
-        $placement = 0;
-        $advance = 0;
+        $placement = 0.0;
+        $advance = 0.0;
         $cursor = $offset;
 
         if (($format & 0x0001) !== 0) {
-            $placement = $reader->int16($cursor);
+            $placement = (float) $reader->int16($cursor);
             $cursor += 2;
         }
 
-        if (($format & 0x0002) !== 0) {
-            $cursor += 2;
-        }
+        $cursor += ($format & 0x0002) !== 0 ? 2 : 0;
 
         if (($format & 0x0004) !== 0) {
-            $advance = $reader->int16($cursor);
+            $advance = (float) $reader->int16($cursor);
+            $cursor += 2;
+        }
+
+        $cursor += ($format & 0x0008) !== 0 ? 2 : 0;
+
+        if (($format & 0x0010) !== 0) {
+            $placement += $this->variation($base + $reader->uint16($cursor));
+            $cursor += 2;
+        }
+
+        $cursor += ($format & 0x0020) !== 0 ? 2 : 0;
+
+        if (($format & 0x0040) !== 0) {
+            $advance += $this->variation($base + $reader->uint16($cursor));
         }
 
         return [$placement, $advance];
     }
 
+    /**
+     * How much the location of an instance moves a value through the device table at an offset, in font
+     * units with fractions, which the size of the text scales; 0 for a table of another format, such as one
+     * that hints at pixel sizes, which a text of a PDF does not ask for.
+     */
+    private function variation(int $device): float
+    {
+        // The three fields of a device table come first, and its format behind them: it tells whether the
+        // two before it name a delta set or a range of pixel sizes.
+        if ($this->positioningStore === null || $device === 0 || $this->reader->uint16($device + 4) !== 0x8000) {
+            return 0.0;
+        }
+
+        // The variation index is the outer and the inner index of a delta set.
+        return $this->positioningStore->shapingDelta($this->reader->uint16($device), $this->reader->uint16($device + 2));
+    }
+
+    /**
+     * The length of a value record in bytes. A shaper counts the eight fields that are defined; bits above
+     * them, which were used by other font formats, take no room.
+     */
     private static function valueLength(int $format): int
     {
-        return 2 * substr_count(decbin($format & 0xFFFF), '1');
+        return 2 * substr_count(decbin($format & 0xFF), '1');
     }
 
     /**
      * The pairs of one PairSet table, by second glyph. A set is read when a text first needs it.
      *
-     * @return array<int, array{0:int,1:int,2:int,3:int}>
+     * @return array<int, array{0:float,1:float,2:float,3:float}>
      */
     private function pairValues(int $pairSet, int $firstFormat, int $secondFormat): array
     {
+        // The device tables of a set count from the set itself, not from the subtable around it.
         if (isset($this->pairValuesBySet[$pairSet])) {
             return $this->pairValuesBySet[$pairSet];
         }
@@ -341,8 +391,8 @@ final class GlyphPositioning
             $record = $pairSet + 2 + ($pair * $recordLength);
 
             $values[$reader->uint16($record)] = [
-                ...$this->value($record + 2, $firstFormat),
-                ...$this->value($record + 2 + $firstLength, $secondFormat),
+                ...$this->value($pairSet, $record + 2, $firstFormat),
+                ...$this->value($pairSet, $record + 2 + $firstLength, $secondFormat),
             ];
         }
 

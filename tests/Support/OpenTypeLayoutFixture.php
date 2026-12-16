@@ -308,6 +308,109 @@ final class OpenTypeLayoutFixture
     }
 
     /**
+     * Pair positioning, format 1, whose values move the advance of the first glyph and name the variation
+     * index that moves it further: for every covered first glyph its pairs of a second glyph, the advance and
+     * the outer and the inner index of a delta set. The tables of the indexes stand behind the pairs of their
+     * set, which their offsets count from.
+     *
+     * @param list<list<array{0:int, 1:int, 2:null|array{0:int, 1:int}}>> $pairSets
+     */
+    public static function pairsWithVariationIndexes(string $coverage, array $pairSets): string
+    {
+        $blocks = [];
+
+        foreach ($pairSets as $pairs) {
+            $block = pack('n', count($pairs));
+            $offset = 2 + (6 * count($pairs));
+
+            foreach ($pairs as [$second, $advance, $index]) {
+                $block .= pack('n3', $second, $advance, $index === null ? 0 : $offset);
+                $offset += strlen(VariableFontFixture::variationIndex(0, 0));
+            }
+
+            foreach ($pairs as [, , $index]) {
+                if ($index !== null) {
+                    $block .= VariableFontFixture::variationIndex(...$index);
+                }
+            }
+
+            $blocks[] = $block;
+        }
+
+        return self::indexedSubtable(pack('n', 1), $coverage, $blocks, pack('n2', 0x0044, 0x0000));
+    }
+
+    /**
+     * Pair positioning, format 2, whose values move the advance of the first glyph and name the variation
+     * index that moves it further. The tables of the indexes stand at the end of the subtable, behind its
+     * coverage and class definitions.
+     *
+     * @param list<array{0:int, 1:int, 2:int, 3:null|array{0:int, 1:int}}> $values first class, second class, advance and the variation index
+     */
+    public static function pairsByClassesWithVariationIndexes(
+        string $coverage,
+        int $firstClassCount,
+        int $secondClassCount,
+        string $firstClasses,
+        string $secondClasses,
+        array $values
+    ): string {
+        $records = [];
+
+        for ($firstClass = 0; $firstClass < $firstClassCount; $firstClass++) {
+            for ($secondClass = 0; $secondClass < $secondClassCount; $secondClass++) {
+                $records[$firstClass][$secondClass] = [0, null];
+            }
+        }
+
+        foreach ($values as [$firstClass, $secondClass, $advance, $index]) {
+            $records[$firstClass][$secondClass] = [$advance, $index];
+        }
+
+        $recordsLength = 4 * $firstClassCount * $secondClassCount;
+        $offset = 16 + $recordsLength + strlen($coverage) + strlen($firstClasses) + strlen($secondClasses);
+        $table = pack('n8', 2, 0, 0x0044, 0x0000, 0, 0, $firstClassCount, $secondClassCount);
+        $indexes = '';
+
+        foreach ($records as $row) {
+            foreach ($row as [$advance, $index]) {
+                $table .= pack('n2', $advance, $index === null ? 0 : $offset);
+
+                if ($index !== null) {
+                    $indexes .= VariableFontFixture::variationIndex(...$index);
+                    $offset += strlen(VariableFontFixture::variationIndex(0, 0));
+                }
+            }
+        }
+
+        $cursor = 16 + $recordsLength;
+
+        foreach ([2 => $coverage, 8 => $firstClasses, 10 => $secondClasses] as $position => $block) {
+            $table = substr_replace($table, pack('n', $cursor), $position, 2);
+            $cursor += strlen($block);
+        }
+
+        return $table . $coverage . $firstClasses . $secondClasses . $indexes;
+    }
+
+    /**
+     * Single positioning, format 1, whose values move the advance and name the variation index that moves it
+     * further; without an index only the advance moves. The table of the index stands behind the coverage.
+     *
+     * @param null|array{0:int, 1:int} $index the outer and the inner index of a delta set
+     */
+    public static function singlePositionWithVariationIndex(string $coverage, int $advance, ?array $index): string
+    {
+        if ($index === null) {
+            return self::singlePosition($coverage, 0x0004, [$advance]);
+        }
+
+        $header = pack('n3', 1, 0, 0x0044) . pack('n2', $advance, 10 + strlen($coverage));
+
+        return substr_replace($header . $coverage . VariableFontFixture::variationIndex(...$index), pack('n', strlen($header)), 2, 2);
+    }
+
+    /**
      * The legacy `kern` table, version 0, with one horizontal subtable of format 2: a value per combination
      * of a left glyph class and a right glyph class. The class tables hold the byte offsets that the
      * subtable is read by: a left glyph names where its row begins, a right glyph where its column begins

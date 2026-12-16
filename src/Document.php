@@ -24,6 +24,7 @@ use Kalle\Pdf\Internal\Document\DocumentDefinitionBuilder;
 use Kalle\Pdf\Internal\Document\PageMembership;
 use Kalle\Pdf\Internal\Font\CharacterRanges;
 use Kalle\Pdf\Internal\Font\FontAssetStore;
+use Kalle\Pdf\Internal\Font\VariationAxisValues;
 use Kalle\Pdf\Internal\Image\ImageAssetReference;
 use Kalle\Pdf\Internal\Image\ImageAssetStore;
 use Kalle\Pdf\Internal\Metadata\DocumentMetadata;
@@ -444,16 +445,28 @@ final class Document
      * neither as it is nor decomposed into parts that lie inside them, so the text goes on to the next font
      * of its chain. The same file under other ranges is another font.
      *
+     * A variable font is registered with the value on each of its axes, by its tag, such as
+     * `['wght' => 700.0, 'opsz' => 12.0]`. The font then stands at that location, as a browser shows it with
+     * these settings: its advances, metrics and outlines carry the variation, and its layout is the one that
+     * applies there. A value is limited to the range of its axis, and an axis without a value stands at its
+     * default. Without values the font is its default instance. The same file at another location is another
+     * font. {@see fontVariationAxes()} tells the axes of a font.
+     *
      * @param null|array<array-key, mixed> $characterRanges the characters the file shows, as [from, to] pairs; null for every character it has
+     * @param array<array-key, mixed> $axisValues the value on each axis of a variable font, by tag, in the units of the font
      *
      * @throws InvalidFontException
      * @throws UnsupportedFontException
      * @throws ValidationException
      */
-    public function registerFont(string $path, ?array $characterRanges = null): Font
+    public function registerFont(string $path, ?array $characterRanges = null, array $axisValues = []): Font
     {
         return new Font(
-            FontReference::embedded($this->fontAssets->resolvePath($path, self::characterRanges($characterRanges))),
+            FontReference::embedded($this->fontAssets->resolvePath(
+                $path,
+                self::characterRanges($characterRanges),
+                self::axisValues($axisValues)
+            )),
             $this->contextId
         );
     }
@@ -465,20 +478,39 @@ final class Document
      * that has it. Registering the same file again keeps its position in the chain.
      *
      * @param null|array<array-key, mixed> $characterRanges the characters the file shows, as [from, to] pairs, see {@see registerFont()}
+     * @param array<array-key, mixed> $axisValues the value on each axis of a variable font, by tag, see {@see registerFont()}
      *
      * @throws InvalidFontException
      * @throws UnsupportedFontException
      * @throws ValidationException
      */
-    public function registerFallbackFont(string $path, ?array $characterRanges = null): Font
+    public function registerFallbackFont(string $path, ?array $characterRanges = null, array $axisValues = []): Font
     {
-        $reference = $this->fontAssets->resolvePath($path, self::characterRanges($characterRanges));
+        $reference = $this->fontAssets->resolvePath($path, self::characterRanges($characterRanges), self::axisValues($axisValues));
         $this->fontAssets->addFallbackFont($reference);
 
         return new Font(
             FontReference::embedded($reference),
             $this->contextId
         );
+    }
+
+    /**
+     * The variation axes of a registered font: for each, by its tag, the smallest value, the default and the
+     * largest one in the units of the font, and whether the font hides the axis from a user. A font that is
+     * not variable has none.
+     *
+     * @throws ValidationException
+     *
+     * @return array<string, array{minimum:float, default:float, maximum:float, hidden:bool}>
+     */
+    public function fontVariationAxes(Font $font): array
+    {
+        if ($font->documentContextId() !== $this->contextId) {
+            throw new ValidationException('The provided font was registered on a different document.');
+        }
+
+        return $this->fontAssets->variationAxesOf($this->fontAssets->fontFor($font->reference()->embeddedFont()));
     }
 
     /**
@@ -489,6 +521,16 @@ final class Document
     private static function characterRanges(?array $characterRanges): ?CharacterRanges
     {
         return $characterRanges === null ? null : CharacterRanges::of($characterRanges);
+    }
+
+    /**
+     * @param array<array-key, mixed> $axisValues
+     *
+     * @throws ValidationException
+     */
+    private static function axisValues(array $axisValues): ?VariationAxisValues
+    {
+        return $axisValues === [] ? null : VariationAxisValues::of($axisValues);
     }
 
     /**

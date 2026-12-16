@@ -51,9 +51,14 @@ final class OpenTypeReader
 
     public function tag(int $offset): string
     {
-        $this->assertRoom($offset, 4);
+        return $this->bytes($offset, 4);
+    }
 
-        return substr($this->data, $offset, 4);
+    public function bytes(int $offset, int $length): string
+    {
+        $this->assertRoom($offset, $length);
+
+        return substr($this->data, $offset, $length);
     }
 
     public function fits(int $offset, int $length): bool
@@ -75,11 +80,27 @@ final class OpenTypeReader
         return (ord($this->data[$offset]) << 8) | ord($this->data[$offset + 1]);
     }
 
+    public function int8(int $offset): int
+    {
+        $this->assertRoom($offset, 1);
+
+        $value = ord($this->data[$offset]);
+
+        return $value >= 0x80 ? $value - 0x100 : $value;
+    }
+
     public function int16(int $offset): int
     {
         $value = $this->uint16($offset);
 
         return $value >= 0x8000 ? $value - 0x10000 : $value;
+    }
+
+    public function int32(int $offset): int
+    {
+        $value = $this->uint32($offset);
+
+        return $value >= 0x80000000 ? $value - 0x100000000 : $value;
     }
 
     public function uint24(int $offset): int

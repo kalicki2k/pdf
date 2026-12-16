@@ -36,16 +36,30 @@ final class OpenTypeLayoutTable
     /** @var array<int, array<int, int>> for each class definition, by its offset, the class of the glyphs looked up so far */
     private array $classes = [];
 
+    /**
+     * @param array<int, int> $alternateFeatures the offset of the feature table that the location puts in place of the listed one, by the position of the feature in the feature list; −1 for one without lookups
+     * @param array<int, array{default:bool, lookups:list<int>}> $variedLookups for each feature whose lookups vary with conditions: whether it keeps the lookups of the feature, and those that its conditions add at the location
+     */
     public function __construct(
         private readonly OpenTypeReader $reader,
-        private readonly int $offset
+        private readonly int $offset,
+        private readonly array $alternateFeatures = [],
+        private readonly array $variedLookups = []
     ) {}
 
     /**
      * Returns null when the font has no such table or its header is not version 1.
+     *
+     * A table of version 1.1 names conditions under which a feature is replaced by another one, and from
+     * version 1.1 of the feature variations on, conditions under which a feature takes other lookups. Both
+     * are read wherever the font stands: also at its default instance, and when it is not variable at all.
      */
-    public static function load(OpenTypeReader $fontReader, string $tag): ?self
-    {
+    public static function load(
+        OpenTypeReader $fontReader,
+        string $tag,
+        ?VariationLocation $location = null,
+        ?EvaluatedVariationStore $conditionStore = null
+    ): ?self {
         $table = $fontReader->table($tag);
 
         if ($table === null || $table['length'] < 10) {
@@ -53,18 +67,254 @@ final class OpenTypeLayoutTable
         }
 
         $reader = $fontReader->within($table['offset'], $table['length']);
+        $version = $reader->uint32($table['offset']);
 
-        try {
-            if ($reader->uint32($table['offset']) >> 16 !== 1) {
-                return null;
-            }
-
-            $reader->assertRoom($table['offset'] + 4, 6);
-        } catch (InvalidFontException) {
+        if ($version >> 16 !== 1) {
             return null;
         }
 
-        return new self($reader, $table['offset']);
+        $reader->assertRoom($table['offset'] + 4, 6);
+        $alternates = [];
+        $varied = [];
+
+        if ($version >= 0x00010001) {
+            $reader->assertRoom($table['offset'] + 10, 4);
+            $variations = $reader->uint32($table['offset'] + 10);
+
+            if ($variations !== 0) {
+                try {
+                    [$alternates, $varied] = self::featureVariations(
+                        $reader,
+                        $table['offset'] + $variations,
+                        $location ?? VariationLocation::atDefaults(),
+                        $conditionStore
+                    );
+                } catch (InvalidFontException) {
+                    // Variations that turn out to be broken are left out, as a shaping engine drops them; the rest
+                    // of the table stays.
+                }
+            }
+        }
+
+        return new self($reader, $table['offset'], $alternates, $varied);
+    }
+
+    /**
+     * What the feature variations of a table hold at a location: the features that the first record whose
+     * conditions all hold puts in place of the listed ones, and the lookups of the features whose lookups
+     * vary with conditions.
+     *
+     * @return array{0: array<int, int>, 1: array<int, array{default:bool, lookups:list<int>}>}
+     */
+    private static function featureVariations(OpenTypeReader $reader, int $variations, VariationLocation $location, ?EvaluatedVariationStore $store): array
+    {
+        $reader->assertRoom($variations, 8);
+        $minor = $reader->uint16($variations + 2);
+
+        if ($reader->uint16($variations) !== 1) {
+            return [[], []];
+        }
+
+        $recordCount = $reader->uint32($variations + 4);
+        $reader->assertRoom($variations + 8, $recordCount * 8);
+        $alternates = [];
+
+        for ($record = 0; $record < $recordCount; $record++) {
+            $recordOffset = $variations + 8 + ($record * 8);
+            $conditions = $reader->uint32($recordOffset);
+
+            // A record without conditions holds for every location.
+            if ($conditions !== 0 && !self::conditionsHold($reader, $variations + $conditions, $location, $store)) {
+                continue;
+            }
+
+            $substitution = $reader->uint32($recordOffset + 4);
+
+            if ($substitution !== 0) {
+                $alternates = self::substitutedFeatures($reader, $variations + $substitution);
+            }
+
+            break;
+        }
+
+        $varied = [];
+
+        // Version 1.1 added, behind these records, records that give a feature other lookups wherever conditions hold.
+        if ($minor >= 1) {
+            $cursor = $variations + 8 + ($recordCount * 8);
+            $reader->assertRoom($cursor, 4);
+            $count = $reader->uint32($cursor);
+            $reader->assertRoom($cursor + 4, $count * 6);
+
+            for ($record = 0; $record < $count; $record++) {
+                $entry = $cursor + 4 + ($record * 6);
+
+                // The first record of a feature is the one that counts.
+                $varied[$reader->uint16($entry)] ??= self::variedLookups($reader, $variations + $reader->uint32($entry + 2), $location, $store);
+            }
+        }
+
+        return [$alternates, $varied];
+    }
+
+    /**
+     * The features that a feature table substitution puts in place of the listed ones.
+     *
+     * @return array<int, int> the offset of the feature table by the position of the feature it replaces; −1 for one that has no lookups
+     */
+    private static function substitutedFeatures(OpenTypeReader $reader, int $substitution): array
+    {
+        $reader->assertRoom($substitution, 6);
+
+        if ($reader->uint16($substitution) !== 1) {
+            return [];
+        }
+
+        $count = $reader->uint16($substitution + 4);
+        $reader->assertRoom($substitution + 6, $count * 6);
+        $alternates = [];
+
+        for ($position = 0; $position < $count; $position++) {
+            $entry = $substitution + 6 + ($position * 6);
+            $feature = $reader->uint32($entry + 2);
+
+            // The first substitution of a feature is the one that counts.
+            $alternates[$reader->uint16($entry)] ??= $feature === 0 ? -1 : $substitution + $feature;
+        }
+
+        return $alternates;
+    }
+
+    /**
+     * The lookups of a feature where they vary with conditions: those of every condition that holds at the
+     * location, and those of the feature itself when its table says that they are added to them. A record
+     * without a table, or with one of another version, leaves the feature without lookups.
+     *
+     * @return array{default:bool, lookups:list<int>}
+     */
+    private static function variedLookups(OpenTypeReader $reader, int $table, VariationLocation $location, ?EvaluatedVariationStore $store): array
+    {
+        $none = ['default' => false, 'lookups' => []];
+
+        if ($table === 0) {
+            return $none;
+        }
+
+        $reader->assertRoom($table, 10);
+
+        if ($reader->uint16($table) !== 1) {
+            return $none;
+        }
+
+        $addsDefault = ($reader->uint16($table + 4) & 0x0001) !== 0;
+        $count = $reader->uint32($table + 6);
+        $reader->assertRoom($table + 10, $count * 8);
+        $lookups = [];
+
+        for ($record = 0; $record < $count; $record++) {
+            $entry = $table + 10 + ($record * 8);
+            $condition = $reader->uint32($entry);
+
+            // A record without a condition holds for every location.
+            if ($condition !== 0 && !self::conditionHolds($reader, $table + $condition, $location, $store, 0)) {
+                continue;
+            }
+
+            $list = $reader->uint32($entry + 4);
+
+            if ($list !== 0) {
+                $listCount = $reader->uint16($table + $list);
+                $reader->assertRoom($table + $list + 2, $listCount * 2);
+
+                for ($position = 0; $position < $listCount; $position++) {
+                    $lookups[] = $reader->uint16($table + $list + 2 + ($position * 2));
+                }
+            }
+        }
+
+        return ['default' => $addsDefault, 'lookups' => $lookups];
+    }
+
+    /**
+     * Whether every condition of a set holds at the location.
+     */
+    private static function conditionsHold(OpenTypeReader $reader, int $set, VariationLocation $location, ?EvaluatedVariationStore $store): bool
+    {
+        $count = $reader->uint16($set);
+        $reader->assertRoom($set + 2, $count * 4);
+
+        for ($position = 0; $position < $count; $position++) {
+            $condition = $reader->uint32($set + 2 + ($position * 4));
+
+            if ($condition !== 0 && !self::conditionHolds($reader, $set + $condition, $location, $store, 0)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether a condition holds at the location: that an axis lies in a range; that a value is positive, which
+     * stands written in the condition and is moved by an entry of the variation store of the `GDEF` table; or
+     * every, any or none of further conditions. The offsets of further conditions count from the condition
+     * that names them. A condition of a format that is not known does not hold.
+     */
+    private static function conditionHolds(OpenTypeReader $reader, int $condition, VariationLocation $location, ?EvaluatedVariationStore $store, int $depth): bool
+    {
+        if ($depth > 64) {
+            return false;
+        }
+
+        switch ($reader->uint16($condition)) {
+            case 1:
+                $coordinate = $location->coordinates[$reader->uint16($condition + 2)] ?? 0;
+
+                return $reader->int16($condition + 4) <= $coordinate && $coordinate <= $reader->int16($condition + 6);
+            case 2:
+                $value = $reader->int16($condition + 2);
+                $index = $reader->uint32($condition + 4);
+
+                // The largest index says that nothing moves the value.
+                if ($index !== 0xFFFFFFFF && $store !== null) {
+                    $value += $store->conditionDelta($index >> 16, $index & 0xFFFF);
+                }
+
+                return $value > 0;
+            case 3:
+                $count = $reader->uint8($condition + 2);
+                $reader->assertRoom($condition + 3, $count * 3);
+
+                for ($position = 0; $position < $count; $position++) {
+                    $offset = $reader->uint24($condition + 3 + ($position * 3));
+
+                    if ($offset !== 0 && !self::conditionHolds($reader, $condition + $offset, $location, $store, $depth + 1)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            case 4:
+                $count = $reader->uint8($condition + 2);
+                $reader->assertRoom($condition + 3, $count * 3);
+
+                for ($position = 0; $position < $count; $position++) {
+                    $offset = $reader->uint24($condition + 3 + ($position * 3));
+
+                    if ($offset === 0 || self::conditionHolds($reader, $condition + $offset, $location, $store, $depth + 1)) {
+                        return true;
+                    }
+                }
+
+                return false;
+            case 5:
+                $offset = $reader->uint24($condition + 2);
+
+                // A condition that is not there holds, so that its negation does not.
+                return $offset !== 0 && !self::conditionHolds($reader, $condition + $offset, $location, $store, $depth + 1);
+        }
+
+        return false;
     }
 
     /**
@@ -251,7 +501,9 @@ final class OpenTypeLayoutTable
     }
 
     /**
-     * The lookups that the feature at a position of the feature list names.
+     * The lookups that the feature at a position of the feature list names at the location: those of the
+     * feature that the location puts in its place, if any, and of the conditions that the feature variations
+     * say add lookups to it.
      *
      * @return list<int>
      */
@@ -259,7 +511,16 @@ final class OpenTypeLayoutTable
     {
         $reader = $this->reader;
         $featureList = $this->offset + $reader->uint16($this->offset + 6);
-        $feature = $featureList + $reader->uint16($featureList + 2 + ($featureIndex * 6) + 4);
+
+        // A feature that the location replaces is read where its substitute stands.
+        $alternate = $this->alternateFeatures[$featureIndex] ?? null;
+        $varied = $this->variedLookups[$featureIndex] ?? null;
+
+        if ($alternate === -1 || ($varied !== null && !$varied['default'])) {
+            return $varied['lookups'] ?? [];
+        }
+
+        $feature = $alternate ?? $featureList + $reader->uint16($featureList + 2 + ($featureIndex * 6) + 4);
         $count = $reader->uint16($feature + 2);
 
         $reader->assertRoom($feature + 4, $count * 2);
@@ -270,7 +531,8 @@ final class OpenTypeLayoutTable
             $indices[] = $reader->uint16($feature + 4 + ($position * 2));
         }
 
-        return $indices;
+        // A feature whose lookups vary takes those of the conditions that hold, added to its own or in their place.
+        return $varied === null ? $indices : [...$indices, ...$varied['lookups']];
     }
 
     /**

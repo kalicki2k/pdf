@@ -15,7 +15,7 @@ Supported today:
 - page insertion, same-document page duplication, same-library document import/append/extract, external PDF append, reordering and safe single-page deletion through typed helpers
 - insert-aware visible TOC page generation before a chosen reference page
 - fixed-position text with built-in Helvetica
-- embedded TrueType fonts registered through `Document::registerFont(...)`, with the characters a file shows as ranges of code points where a family brings a file per character set
+- embedded TrueType fonts registered through `Document::registerFont(...)`, with the characters a file shows as ranges of code points where a family brings a file per character set, and an instance of a variable font by the values on its axes
 - UTF-8 text input for embedded TrueType fonts through Unicode codepoint-to-glyph mapping (`cmap` format 4 and 12)
 - the layout that a font carries for its text, read from the font alone in plain PHP: ligatures, kerning and the other default substitutions and horizontal adjustments, for fixed text, text blocks, tables and measurement alike
 - normalisation of text the way a shaping engine does it: a character a font lacks is shown by the parts it is made of, decomposed input shows the glyphs of the composed characters, and syllables of Hangul are formed from their jamo
@@ -50,7 +50,7 @@ Explicitly out of scope today:
 - HTML or CSS rendering
 - general automatic page-break management beyond the current narrow block-flow helpers, justification or vertical alignment
 - rich text spans, paragraph styles or a general layout engine
-- script-specific shaping (Indic, South East Asian, Arabic), bidirectional text, the attachment of marks by a font's positioning tables, variable font instances or color emoji fonts
+- script-specific shaping (Indic, South East Asian, Arabic), bidirectional text, the attachment of marks by a font's positioning tables or color emoji fonts
 - transparency for drawing operations (PNG alpha is supported through soft masks), gradients, CMYK, ICC profiles, clipping, transforms or a general path API
 - arbitrary PDF editing, selective page-range import, merge/split suites or broad external PDF manipulation
 - bulk or range page deletion or selective cross-document page import
@@ -158,8 +158,9 @@ Coordinates and sizes use PDF points. Negative `x` and `y` coordinates are allow
 - `Document::movePageAfter(Page $page, Page $referencePage): self`
 - `Document::removePage(Page $page): self`
 - `Document::insertOutlineTableOfContentsBefore(Page $referencePage, TableOfContentsPagePlan $plan, ?TableOfContentsOptions $options = null): TableOfContentsInsertionResult`
-- `Document::registerFont(string $path, ?array $characterRanges = null): Font`
-- `Document::registerFallbackFont(string $path, ?array $characterRanges = null): Font`
+- `Document::registerFont(string $path, ?array $characterRanges = null, array $axisValues = []): Font`
+- `Document::registerFallbackFont(string $path, ?array $characterRanges = null, array $axisValues = []): Font`
+- `Document::fontVariationAxes(Font $font): array` tells the axes of a variable font by their tag, each with its smallest, default and largest value and whether the font hides it
 - `Document::setUnsupportedTextBehavior(UnsupportedTextBehavior $behavior): self`
 - `Document::fontMetrics(?Font $font = null): FontMetrics`
 - `Document::measureTextWidth(string $text, float $fontSize, ?TextOptions $options = null): float
@@ -280,20 +281,21 @@ Current limitations:
 | Font path | Supported today | Unsupported today |
 | --- | --- | --- |
 | Built-in | Helvetica via default `drawText(...)`, WinAnsi input scope, characters outside it through fallback fonts | additional built-in base fonts |
-| Embedded | TrueType `.ttf`, deterministic resource reuse, automatic glyph-usage-based subsetting, UTF-8 input through Unicode codepoint-to-glyph mapping (`cmap` format 4 and 12), ligatures, kerning and the font's other default layout | OpenType CFF, TTC, variable font instances, color emoji fonts, bidirectional text, script-specific shaping, mark attachment |
+| Embedded | TrueType `.ttf`, deterministic resource reuse, automatic glyph-usage-based subsetting, UTF-8 input through Unicode codepoint-to-glyph mapping (`cmap` format 4 and 12), ligatures, kerning and the font's other default layout, instances of a variable font by the values on its axes | OpenType CFF, TTC, color emoji fonts, bidirectional text, script-specific shaping, mark attachment, the variations of vertical metrics |
 
 Current embedded-font text scope:
 
 - built-in Helvetica covers WinAnsi; any other character is taken from the fallback fonts
 - embedded TrueType fonts accept UTF-8 input when the font or a fallback font has a glyph for a character or for the parts it is made of
-- `Document::registerFont(string $path, ?array $characterRanges = null)` registers a file, with the characters it shows as `[from, to]` pairs of code points where they are given, as the `unicode-range` of a CSS `@font-face` rule limits a file. The font takes no character outside them, neither as it is nor as its parts, and the same file under other ranges is another font
-- `Document::registerFallbackFont(string $path, ?array $characterRanges = null)` appends a font to the document's ordered fallback chain; every uncovered character is taken from the first chain font that has it, for rendering, measurement, `/ToUnicode` and subsetting alike
+- `Document::registerFont(string $path, ?array $characterRanges = null, array $axisValues = [])` registers a file, with the characters it shows as `[from, to]` pairs of code points where they are given, as the `unicode-range` of a CSS `@font-face` rule limits a file. The font takes no character outside them, neither as it is nor as its parts, and the same file under other ranges is another font
+- `Document::registerFallbackFont(string $path, ?array $characterRanges = null, array $axisValues = [])` appends a font to the document's ordered fallback chain; every uncovered character is taken from the first chain font that has it, for rendering, measurement, `/ToUnicode` and subsetting alike
 - `TextOptions::andFallbackFonts([...])` gives a text its own fallback fonts, which come before those of the document. As a browser shapes a text of a font family, the chain is gone through in order and every font takes the characters that it shows of those still open, a character with the marks behind it as one piece; a character that a font lacks it shows as its parts where it has them. It acts on fixed text and on measurement; text blocks, tables, page numbers and TOC entries take the fallback fonts of the document
 - a character that no font covers raises `Kalle\Pdf\Exception\UnsupportedTextException`; `Document::setUnsupportedTextBehavior(UnsupportedTextBehavior::Replace)` renders it as U+FFFD from the first chain font that has it or drops it when none does
 - same-library import and append carry the fallback fonts of the source over, those of the document and those of its texts, so imported pages keep rendering
 - embedded TrueType fonts are written as subsetted `Type0 + CIDFontType2 + Identity-H` fonts based on actual glyph usage in the document
 - empty text draws nothing and needs no font
 - no bidirectional layout, script-specific shaping or mark attachment; see Text Shaping Scope
+- a variable font is registered at one location of its axes by the values on them; see [Variable Font Scope](#variable-font-scope)
 - generated PDFs emit `/ToUnicode` CMaps automatically for built-in Helvetica and embedded TrueType fonts within their current supported scopes
 
 ## Text Shaping Scope
@@ -320,8 +322,33 @@ Not supported today:
 - script-specific shaping such as Indic, South East Asian or the joining forms of Arabic
 - bidirectional text: the glyphs are laid out in the order of the input
 - the language and the features of a text in text blocks, tables, page numbers and TOC entries, which take the default forms; `TextOptions` carries both for fixed text and for measurement
-- instances of a variable font other than the one its tables describe
+- the layout of a variable font at another location than the one it is registered at; see [Variable Font Scope](#variable-font-scope)
 - vertical text
+
+## Variable Font Scope
+
+A variable font holds not one design but a range of them. Its `fvar` table names axes such as `wght` for the weight or `opsz` for the optical size, each with a smallest, a default and a largest value, and its other tables say how the glyphs, their advances and the layout move along them. `kalle/pdf` cuts the instance a text asks for and computes it the way the shaper and the rasterizer of a browser do, HarfBuzz and FreeType, so that the text measures and draws as it does there.
+
+Supported today:
+
+- `Document::registerFont()` and `Document::registerFallbackFont()` take the value on each axis by its tag, such as `['wght' => 700.0, 'opsz' => 12.0]`, in the units of the font. The font then stands at that location: its advances, its metrics and its outlines carry the variation, and its layout is the one that applies there
+- a value beyond the range of its axis stands at the end of the axis, an axis without a value at its default, and a file registered without values is its default instance
+- the same file at another location is another font, with an embedded font program of its own
+- `Document::fontVariationAxes(Font $font)` tells the axes of a font by their tag, each with its smallest, default and largest value and whether the font hides it from a user; a font that is not variable has none
+- the place on the axes as a browser computes it: the value is normalized to the range from −1 to 1 in single precision, limited to the axis, and mapped through `avar` where the font has one
+- advances from `HVAR`, the vertical metrics from `MVAR`, and outlines from `gvar` for simple and composite glyphs, with the points a tuple does not name interpolated as the `IUP` instruction of a font does
+- the adjustments of `GPOS` at the location: a device table of the variation index format names a delta set of the variation store of `GDEF`, whose shares are summed in single precision and rounded half up, and the fraction that remains is scaled by the size of the text
+- the feature variations of `GSUB` and `GPOS`: a record whose conditions hold replaces features by other ones, and from version 1.1 of the variations on, gives a feature other lookups. A condition is an axis in a range, a value the variation store moves, or the and, the or and the negation of conditions. They are read wherever the font stands, also at its default instance and for a font that is not variable
+- the embedded subset of an instance is a static font of its location: its glyphs carry the outlines and the advances there, and its `OS/2` table states the weight and the width of the location
+- fallback fonts at a location, so that a text takes a character from a bold fallback font of the same file where its bold main font lacks it
+
+Not supported today:
+
+- a value on an axis the font does not have raises `InvalidFontException`, a value for a font that is not variable `UnsupportedFontException`, and a tag that is not four characters long or a value that is not a finite number `ValidationException`
+- the variations of the vertical metrics (`VVAR`), of the hinting program (`cvar`) and of `CFF2` outlines
+- a font without an `HVAR` table takes the advances from the four points every glyph carries behind its outline, which stand for its advance and which `gvar` moves. They are rounded as the rasterizer does, where the shaper of a browser sums them in single precision, so that an advance can differ by one unit of the font
+- a tuple of `gvar` that names no points at all moves every point, as the OpenType specification reads it; FreeType, which a browser draws with, leaves such a tuple out, so the outlines differ there
+- the `STAT` table and the named instances of a font: a font is registered by values, not under the name of an instance
 
 ## Unicode Normalisation
 
@@ -377,7 +404,7 @@ Supported today:
 
 A font carries its ascent, descent and line gap three times: in its `hhea` table, as the typographic values of its `OS/2` table, and as the Windows values of that table. A flag in `OS/2`, `USE_TYPO_METRICS`, says which set counts for the font. `Document::fontMetrics()` and the font descriptor of the PDF give the set the font asks for, otherwise the one of `hhea`, and where `hhea` names no ascent and no descent, the Windows ones. That is the rule HarfBuzz follows, so text gets the lines a layout engine gives it. A set that names neither an ascent nor a descent does not count.
 
-The positions of underline and strikethrough come from the font tables (`post`, `OS/2`); values a font does not declare are synthesized the way font engines do it. All values are those of the tables, which describe the default instance of a variable font.
+The positions of underline and strikethrough come from the font tables (`post`, `OS/2`); values a font does not declare are synthesized the way font engines do it. All values are those of the tables; at another location of a variable font, those its `MVAR` table moves follow the location.
 
 ## Color And Fill Scope
 
@@ -692,6 +719,7 @@ Run the examples:
 php examples/hello_world.php
 php examples/color_and_fill.php
 php examples/embedded_font.php
+php examples/variable_font.php
 php examples/text_block.php
 php examples/text_block_fragments.php
 php examples/text_flow.php

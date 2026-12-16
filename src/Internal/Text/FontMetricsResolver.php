@@ -41,7 +41,9 @@ final class FontMetricsResolver
             $embeddedFont->strikeoutThickness,
             $embeddedFont->hheaLineMetrics,
             $embeddedFont->typoLineMetrics,
-            $embeddedFont->winLineMetrics
+            $embeddedFont->winLineMetrics,
+            // The widths of an instance of a variable font are worked out glyph by glyph, for those a text shows.
+            $embeddedFont->instance === null ? null : static fn (int $glyphId): float => $embeddedFont->widthForGlyphId($glyphId)
         );
     }
 }

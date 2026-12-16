@@ -15,6 +15,7 @@ This document describes the current release scope without roadmap promises.
 - The script of a text taken from its characters, each script shaped with its own script of the font; the language of a text as a BCP 47 tag and the OpenType features it asks for through `TextOptions`, for fixed text and for measurement
 - Normalisation of text the way a shaping engine does it: characters a font lacks by their parts, decomposed input as composed glyphs, syllables of Hangul from their jamo, and default-ignorable characters such as the soft hyphen without a glyph
 - Ordered fallback fonts via `Document::registerFallbackFont()` and, for a text alone, `TextOptions::andFallbackFonts()`; every character, with the marks behind it as one piece, is taken from the first font of the chain that shows it
+- Instances of a variable font: a file is registered with the value on each of its axes, by the tag, and stands at that location with its advances, metrics, outlines and layout, computed as the shaper and the rasterizer of a browser do; `Document::fontVariationAxes()` tells the axes of a font
 - Underline, strikethrough and character spacing via `TextOptions` and `TextBlockOptions`
 - Vertical font metrics via `Document::fontMetrics()`: the line metrics a font asks for by its `USE_TYPO_METRICS` flag, otherwise those of its `hhea` table, and all three sets it carries readable as `LineMetrics`
 - Text width measurement via `Document::measureTextWidth()`
@@ -57,7 +58,8 @@ This document describes the current release scope without roadmap promises.
 - Deferred page-number placeholders, `Page X of Y`, automatic renumbering or numbering variants
 - Arbitrary annotation types, notes, attachments, JavaScript actions or a general interactive-PDF framework
 - Table spans, images in cells, rich-text cells or general multi-region structured-content layout
-- OpenType CFF, TTC, variable font instances, color emoji fonts, bidirectional text, script-specific shaping or the attachment of marks
+- OpenType CFF, TTC, color emoji fonts, bidirectional text, script-specific shaping or the attachment of marks
+- Variations of the vertical metrics of a variable font (`VVAR`), of its hinting program (`cvar`) or of `CFF2` outlines; its `STAT` table and its named instances
 - Transparency, gradients, CMYK, ICC profiles, clipping, transforms or general path APIs
 - JPEG CMYK and animated PNG; PNG color management chunks (`gAMA`, `iCCP`, `sRGB`) are ignored
 - Arbitrary PDF editing, page-range import, merge, split or broad external PDF manipulation
@@ -132,6 +134,9 @@ This document describes the current release scope without roadmap promises.
 - Mixed-content flow reuses the existing text fragment path, the existing table fragment path, the existing image drawing path and explicit spacer blocks while consuming blocks vertically from the current top edge.
 - Mixed-content image blocks are atomic, reuse `Page::drawImage()`, preserve aspect ratio, default to fit-to-region-width and can apply an optional max render height plus horizontal alignment.
 - Font files must exist, be readable and match the currently supported TrueType `.ttf` subset.
+- A variation axis is named by its tag of four characters and takes a finite number; a value beyond the range of its axis stands at the end of the axis, an axis without a value at its default, an axis the font does not have raises `InvalidFontException`, and a value for a font that is not variable `UnsupportedFontException`. The same file at another location is another font.
+- A variable font without an `HVAR` table takes its advances from the points that stand for them, rounded as the rasterizer does, where the shaper of a browser sums them in single precision; an advance can differ by one unit of the font there.
+- A tuple of `gvar` that names no points moves every point, as the specification reads it, where FreeType leaves it out.
 - The ascent, descent and line gap of a font are the set it asks for by the `USE_TYPO_METRICS` flag of its `OS/2` table, otherwise those of its `hhea` table, and where `hhea` names no ascent and no descent, the Windows ones of `OS/2`; a set that names neither does not count.
 - Image files must exist, be readable and match the currently supported format subset.
 - PNG images with interlaced rows, an alpha channel or `tRNS` transparency are decoded and need the `zlib` extension; other PNG images are handed to PDF unchanged.

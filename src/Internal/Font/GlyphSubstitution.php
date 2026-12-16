@@ -33,9 +33,9 @@ final class GlyphSubstitution
         private readonly OpenTypeLayoutTable $table
     ) {}
 
-    public static function load(OpenTypeReader $fontReader): ?self
+    public static function load(OpenTypeReader $fontReader, ?VariationLocation $location = null, ?EvaluatedVariationStore $conditionStore = null): ?self
     {
-        $table = OpenTypeLayoutTable::load($fontReader, 'GSUB');
+        $table = OpenTypeLayoutTable::load($fontReader, 'GSUB', $location, $conditionStore);
 
         return $table === null ? null : new self($table->reader(), $table);
     }

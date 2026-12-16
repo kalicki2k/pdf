@@ -25,7 +25,7 @@ final class TrueTypeSubsetBuilder
         ksort($originalGlyphIdByCodePoint);
         $additionalOriginalGlyphIds = array_values(array_unique($additionalOriginalGlyphIds));
         sort($additionalOriginalGlyphIds);
-        $source = $this->parseSourceFont($font->data);
+        $source = $this->parseSourceFont($font->data, $font->instance);
         $mappedOriginalGlyphIds = array_values($originalGlyphIdByCodePoint);
         $requiredOriginalGlyphIds = $this->collectRequiredGlyphIds(
             $source,
@@ -117,6 +117,7 @@ final class TrueTypeSubsetBuilder
             stemV: $font->stemV,
             missingWidth: $subsetWidthsByGlyphId[0] ?? $font->missingWidth,
             widthsByGlyphId: array_values($subsetWidthsByGlyphId),
+            glyphCount: count($records),
             glyphIdByCodePoint: $subsetGlyphIdByCodePoint,
             shapingSource: $font,
             subsetGlyphIdByOriginalGlyphId: $canonicalSubsetGlyphIdByOriginalGlyphId,
@@ -132,10 +133,11 @@ final class TrueTypeSubsetBuilder
      *     numGlyphs:int,
      *     advanceWidths:list<int>,
      *     leftSideBearings:list<int>,
-     *     locaOffsets:list<int>
+     *     locaOffsets:list<int>,
+     *     instance:null|FontInstance
      * }
      */
-    private function parseSourceFont(string $data): array
+    private function parseSourceFont(string $data, ?FontInstance $instance): array
     {
         $tables = $this->parseTableDirectory($data);
         $sfntVersion = substr($data, 0, 4);
@@ -153,6 +155,7 @@ final class TrueTypeSubsetBuilder
             'advanceWidths' => $advanceWidths,
             'leftSideBearings' => $leftSideBearings,
             'locaOffsets' => $locaOffsets,
+            'instance' => $instance,
         ];
     }
 
@@ -160,7 +163,8 @@ final class TrueTypeSubsetBuilder
      * @param array{
      *     data:string,
      *     tables:array<string, array{offset:int, length:int}>,
-     *     locaOffsets:list<int>
+     *     locaOffsets:list<int>,
+     *     instance:null|FontInstance
      * } $source
      * @param list<int> $initialGlyphIds
      *
@@ -207,7 +211,9 @@ final class TrueTypeSubsetBuilder
      *     data:string,
      *     tables:array<string, array{offset:int, length:int}>,
      *     advanceWidths:list<int>,
-     *     leftSideBearings:list<int>
+     *     leftSideBearings:list<int>,
+     *     locaOffsets:list<int>,
+     *     instance:null|FontInstance
      * } $source
      * @param list<array{originalGlyphId:int}> $records
      * @param list<int> $subsetLocaOffsets
@@ -220,10 +226,17 @@ final class TrueTypeSubsetBuilder
         array $subsetLocaOffsets,
         array $subsetGlyphIdByCodePoint
     ): string {
+        // An instance of a variable font states the weight and the width of its location, as an instance cut
+        // from the font does.
+        $weight = $source['instance']?->axisValue('wght');
+        $width = $source['instance']?->axisValue('wdth');
+        $weightClass = $weight === null ? null : self::weightClass($weight);
+        $bold = $weightClass !== null && $weightClass >= 700;
+
         $tables = [
             'cmap' => $this->buildCmapTable($subsetGlyphIdByCodePoint),
             'glyf' => $subsetGlyf,
-            'head' => $this->buildHeadTable($source),
+            'head' => $this->buildHeadTable($source, $bold),
             'hhea' => $this->buildHheaTable($source, count($records)),
             'hmtx' => $this->buildHmtxTable($source, $records),
             'loca' => $this->buildLocaTable($subsetLocaOffsets),
@@ -237,10 +250,61 @@ final class TrueTypeSubsetBuilder
                 continue;
             }
 
-            $tables[$tag] = substr($source['data'], $table['offset'], $table['length']);
+            $data = substr($source['data'], $table['offset'], $table['length']);
+
+            if ($tag === 'OS/2' && $source['instance'] !== null && strlen($data) >= 78) {
+                $data = $this->describeInstance($data, $weightClass, $width === null ? null : self::widthClass($width));
+            }
+
+            $tables[$tag] = $data;
         }
 
         return $this->assembleSfnt($source['sfntVersion'], $tables);
+    }
+
+    /**
+     * The class of a weight as the `OS/2` table states it: below 350 it counts by whole hundreds, around
+     * that it rounds to the nearest one.
+     */
+    private static function weightClass(float $weight): int
+    {
+        $weight = (int) floor($weight);
+
+        return 100 * ($weight < 350 ? intdiv($weight, 100) : intdiv($weight + 50, 100));
+    }
+
+    /**
+     * The class of a width as the `OS/2` table states it: five around the normal width, four narrower and four
+     * wider ones.
+     */
+    private static function widthClass(float $width): int
+    {
+        foreach ([50.0, 62.5, 75.0, 87.5, 100.0, 112.5, 125.0, 150.0] as $index => $limit) {
+            if ($width < $limit) {
+                return $index + 1;
+            }
+        }
+
+        return 9;
+    }
+
+    /**
+     * The `OS/2` table of an instance: its weight and its width, and the bold style in the place of the
+     * regular one where the weight counts as bold.
+     */
+    private function describeInstance(string $os2, ?int $weightClass, ?int $widthClass): string
+    {
+        if ($weightClass !== null) {
+            $selection = $this->readUInt16($os2, 62);
+
+            if ($weightClass >= 700) {
+                $selection = ($selection & ~0x0040) | 0x0020;
+            }
+
+            $os2 = $this->replaceUInt16($this->replaceUInt16($os2, 4, $weightClass), 62, $selection);
+        }
+
+        return $widthClass === null ? $os2 : $this->replaceUInt16($os2, 6, $widthClass);
     }
 
     /**
@@ -248,12 +312,17 @@ final class TrueTypeSubsetBuilder
      *     data:string,
      *     tables:array<string, array{offset:int, length:int}>
      * } $source
+     * @param bool $bold whether the style of the font counts as bold, which its head states
      */
-    private function buildHeadTable(array $source): string
+    private function buildHeadTable(array $source, bool $bold): string
     {
         $table = $this->requiredTable($source['tables'], 'head');
         $head = substr($source['data'], $table['offset'], $table['length']);
         $head = $this->replaceUInt32($head, 8, 0);
+
+        if ($bold) {
+            $head = $this->replaceUInt16($head, 44, $this->readUInt16($head, 44) | 0x0001);
+        }
 
         return $this->replaceInt16($head, 50, 1);
     }
@@ -277,7 +346,9 @@ final class TrueTypeSubsetBuilder
      *     data:string,
      *     tables:array<string, array{offset:int, length:int}>,
      *     advanceWidths:list<int>,
-     *     leftSideBearings:list<int>
+     *     leftSideBearings:list<int>,
+     *     locaOffsets:list<int>,
+     *     instance:null|FontInstance
      * } $source
      * @param list<array{originalGlyphId:int}> $records
      */
@@ -287,11 +358,61 @@ final class TrueTypeSubsetBuilder
 
         foreach ($records as $record) {
             $originalGlyphId = $record['originalGlyphId'];
-            $metrics .= $this->packUInt16($source['advanceWidths'][$originalGlyphId] ?? 0);
-            $metrics .= $this->packInt16($source['leftSideBearings'][$originalGlyphId] ?? 0);
+
+            // An instance of a variable font carries the advance and the left side bearing of the location in
+            // place of the ones of the table.
+            $metrics .= $this->packUInt16($source['instance']?->advance($originalGlyphId) ?? ($source['advanceWidths'][$originalGlyphId] ?? 0));
+            $metrics .= $this->packInt16($source['instance'] === null
+                ? ($source['leftSideBearings'][$originalGlyphId] ?? 0)
+                : $this->instanceLeftSideBearing($source, $source['instance'], $originalGlyphId));
         }
 
         return $metrics;
+    }
+
+    /**
+     * The left side bearing of a glyph of an instance: how far its outline at the location starts from the
+     * origin of the glyph, which is where the original outline starts less its own left side bearing.
+     *
+     * @param array{
+     *     data:string,
+     *     tables:array<string, array{offset:int, length:int}>,
+     *     advanceWidths:list<int>,
+     *     leftSideBearings:list<int>,
+     *     locaOffsets:list<int>,
+     *     instance:null|FontInstance
+     * } $source
+     */
+    private function instanceLeftSideBearing(array $source, FontInstance $instance, int $glyphId): int
+    {
+        $outline = $instance->glyphData($glyphId);
+        $start = $outline === '' ? 0 : TrueTypeGlyph::parse($outline)->xMin();
+        $original = $this->glyphDataWithoutVariation($source, $glyphId);
+        $origin = $original === '' ? 0 : TrueTypeGlyph::parse($original)->xMin() - ($source['leftSideBearings'][$glyphId] ?? 0);
+
+        return $start - $origin;
+    }
+
+    /**
+     * The data of a glyph as the font states it, without the variations of the location.
+     *
+     * @param array{
+     *     data:string,
+     *     tables:array<string, array{offset:int, length:int}>,
+     *     locaOffsets:list<int>
+     * } $source
+     */
+    private function glyphDataWithoutVariation(array $source, int $glyphId): string
+    {
+        $glyfTable = $this->requiredTable($source['tables'], 'glyf');
+        $glyphOffset = $source['locaOffsets'][$glyphId] ?? null;
+        $nextGlyphOffset = $source['locaOffsets'][$glyphId + 1] ?? null;
+
+        if ($glyphOffset === null || $nextGlyphOffset === null || $nextGlyphOffset <= $glyphOffset) {
+            return '';
+        }
+
+        return substr($source['data'], $glyfTable['offset'] + $glyphOffset, $nextGlyphOffset - $glyphOffset);
     }
 
     /**
@@ -583,11 +704,17 @@ final class TrueTypeSubsetBuilder
      * @param array{
      *     data:string,
      *     tables:array<string, array{offset:int, length:int}>,
-     *     locaOffsets:list<int>
+     *     locaOffsets:list<int>,
+     *     instance:null|FontInstance
      * } $source
      */
     private function glyphData(array $source, int $glyphId): string
     {
+        // An instance of a variable font carries its outlines with the variations of its location applied.
+        if ($source['instance'] !== null) {
+            return $source['instance']->glyphData($glyphId);
+        }
+
         $glyfTable = $this->requiredTable($source['tables'], 'glyf');
         $glyphOffset = $source['locaOffsets'][$glyphId] ?? null;
         $nextGlyphOffset = $source['locaOffsets'][$glyphId + 1] ?? null;

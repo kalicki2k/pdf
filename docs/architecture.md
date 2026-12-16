@@ -85,14 +85,19 @@ Embedded font assets live separately under `Kalle\Pdf\Internal\Font`:
 - `TrueTypeFontReader` parses the current alpha TTF subset into a typed `TrueTypeFontAsset`
 - `TrueTypeSubsetBuilder` derives writer-local subset font programs from the actual embedded-font glyph usage of the current document
 - `OpenTypeReader` reads the tables, records and offsets of a font by the OpenType specification
-- `OpenTypeLayoutTable` reads the script, feature and lookup lists that `GSUB` and `GPOS` share, and matches contextual rules; `CoverageTable` and `ClassDefinitionTable` read the two structures those rules are built on
+- `OpenTypeLayoutTable` reads the script, feature and lookup lists that `GSUB` and `GPOS` share, matches contextual rules, and evaluates the feature variations of a table from version 1.1 on with their conditions at the location of the font; `CoverageTable` and `ClassDefinitionTable` read the two structures those rules are built on
 - `OpenTypeLanguageSystem` is the language system a text gets its features through, the one `OpenTypeLayoutTable` selects for the tags of the script and the language of the text
 - `OpenTypeTags` gives the script tags of a Unicode script and the language system tags of a BCP 47 language tag, from the table `OpenTypeLanguageTags`
-- `GlyphSubstitution` applies the lookups of `GSUB`, `GlyphPositioning` those of `GPOS` that adjust a glyph horizontally, and `LegacyKernTable` the `kern` table of a font without `GPOS` kerning
+- `GlyphSubstitution` applies the lookups of `GSUB`, `GlyphPositioning` those of `GPOS` that adjust a glyph horizontally, with the deltas the variation indexes of its value records name at the location, and `LegacyKernTable` the `kern` table of a font without `GPOS` kerning
 - `GlyphClasses` reads the glyph classes of `GDEF`, which the lookup flags rely on
 - `ShapingEnvironment` holds what a font carries for shaping and drops a table that cannot be read
 - `GlyphRun` is the glyph sequence the lookups work on, with the characters every glyph stands for
 - `FontUnits` converts font units to thousandths of the font size, exactly for the widths text is measured and drawn with and rounded for the values a PDF states as whole numbers
+- `VariationAxes` reads the `fvar` and `avar` tables of a variable font and finds the place on the axes a value stands for: normalized to the range from −1 to 1 in single precision, limited to the axis and mapped through `avar`. `VariationLocation` is that place, for the shaper in 2.14 and for the rasterizer in 16.16, and `VariationAxisValues` what a registration names by tag
+- `FontInstance` is a variable font at a location: its advances from `HVAR` or, without that table, from the four points every glyph carries behind its outline that stand for them, its metrics from `MVAR`, and the data of its glyphs with their `gvar` deltas applied. `TrueTypeGlyph` takes a glyph of `glyf` apart and puts it back together with moved points
+- `ItemVariationStore` reads the stores of `HVAR`, `MVAR` and `GDEF` with their regions and delta sets, `DeltaSetIndexMap` maps a glyph to a delta set, and `EvaluatedVariationStore` is a store at a location: the share of every region is computed once for the shaper in single precision and once for the rasterizer in fixed point
+- `GlyphVariations` reads `gvar`: the tuples of a glyph with the scalar of each at the location, their deltas summed in 16.16, and the points a tuple does not name interpolated as the `IUP` instruction of a font does
+- `Fixed16` is the fixed-point arithmetic of the rasterizer, 16.16 with rounding half up, and `Float32` that of the shaper, every intermediate result rounded to single precision
 
 Image metadata and format validation live under `Kalle\Pdf\Internal\Image`. That layer produces a shared internal `PdfImage` model while JPEG and PNG readers stay format-specific. `PngImageDecoder` handles the PNG variants that PDF cannot read from the PNG filter stream directly: interlaced rows and pixels carrying alpha. `RowDeflater` deflates the decoded rows twice, as they are and each as its difference to the row above, and keeps the smaller stream; only the second form carries filter types and needs the `DecodeParms` of the PNG predictor.
 
@@ -104,7 +109,7 @@ Document-owned image assets now also live under `Kalle\Pdf\Internal\Image`:
 This means repeated image placement does not keep duplicating full image payloads on the page-operation side before writing.
 The current reuse strategy is deterministic and pragmatic: repeated use of the same file path is resolved once per document, and identical image content across different paths collapses onto the same asset key after the first load of each distinct path.
 
-The same ownership pattern now exists for embedded fonts: `Document::registerFont()` resolves a document-owned TTF asset once, `TextOptions` carries a small public font handle, and `FontReference` points either to a built-in base font or to an embedded font asset.
+The same ownership pattern now exists for embedded fonts: `Document::registerFont()` resolves a document-owned TTF asset once, under its path, the characters it shows and the values on its axes, so that the same file at another location of a variable font is another asset; `TextOptions` carries a small public font handle, and `FontReference` points either to a built-in base font or to an embedded font asset.
 
 External PDF import now uses a similarly isolated ownership layer under `Kalle\Pdf\Internal\PdfImport`:
 
@@ -146,6 +151,13 @@ Shaping sits inside that boundary and works on the tables of a font alone:
 - `FontTextUsage` is the usage of one font in the document: the code points each code unit stands for and every glyph that is drawn; `PdfWriter` collects it against the original fonts and translates it to the code units of the subset
 - for `/ToUnicode`, `PdfWriter` gives every glyph the characters of its first use as a character of its own. A character that was taken apart keeps its first glyph as long as no other character claims that glyph and its other glyphs show nothing, so é is found as é. Otherwise its glyphs stand for the characters the font maps to them where each has one, which reads alike, such as e plus an acute accent for é or Dž for ǅ; this is repeated until nothing changes, because taking one character apart can claim a glyph of another
 - `/W` lists every glyph that is drawn, including the parts of a character that no code point of the text names
+
+Variable fonts run through the same paths with an instance in place of the font:
+
+- `Document::registerFont()` and `Document::registerFallbackFont()` hand the values on the axes to `FontAssetStore`, which registers the file once per location; the reader cuts the instance, and a font without values stays its default instance with no instance at all
+- the widths of an instance are worked out glyph by glyph from its advances: `TrueTypeFontAsset::widthForGlyphId()` gives them to the shaper, and `FontMetricsResolver` hands the text measurement a closure instead of the width table
+- the layout tables are read at the location: the feature variations decide which features and lookups apply, and a device table of the variation index format adds the delta of its delta set to an adjustment, unrounded, as the shaper of a browser keeps it
+- `TrueTypeSubsetBuilder` builds the embedded font program from the data of the instance, takes the advance and the left side bearing of the location into `hmtx`, and states the weight and the width of the location in `OS/2`, so the PDF holds a static font of that location
 
 Wrapped text blocks sit one level above that:
 

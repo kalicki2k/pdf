@@ -10,13 +10,15 @@ final readonly class TrueTypeFontAsset
 {
     /**
      * @param array{0:int,1:int,2:int,3:int} $fontBBox
-     * @param list<float> $widthsByGlyphId the advance widths in thousandths of the em, not rounded
+     * @param list<float> $widthsByGlyphId the advance widths in thousandths of the em, not rounded; empty for an instance of a variable font, whose widths {@see widthForGlyphId()} works out
+     * @param int $glyphCount the number of glyphs the font has
      * @param array<int, int> $glyphIdByCodePoint the glyph of every character the font shows; one outside its character ranges is left out
      * @param null|array{ascent:int, descent:int, lineGap:int} $hheaLineMetrics the line metrics of the `hhea` table, per 1000 em
      * @param null|array{ascent:int, descent:int, lineGap:int} $typoLineMetrics the line metrics the font declares for typography in its `OS/2` table
      * @param null|array{ascent:int, descent:int, lineGap:int} $winLineMetrics the line metrics the font declares for Windows in its `OS/2` table
      * @param null|TrueTypeFontAsset $shapingSource the font a subset was built from, whose layout tables shape the text
      * @param array<int, int> $subsetGlyphIdByOriginalGlyphId
+     * @param null|FontInstance $instance the variable font at the location of an instance, for a font that is varied
      */
     public function __construct(
         public string $key,
@@ -41,11 +43,21 @@ final readonly class TrueTypeFontAsset
         public int $stemV,
         public float $missingWidth,
         public array $widthsByGlyphId,
+        public int $glyphCount,
         public array $glyphIdByCodePoint,
         private ?TrueTypeFontAsset $shapingSource = null,
         private array $subsetGlyphIdByOriginalGlyphId = [],
-        public ?CharacterRanges $characterRanges = null
+        public ?CharacterRanges $characterRanges = null,
+        public ?FontInstance $instance = null
     ) {}
+
+    /**
+     * The last glyph id the font has, which tells a layout whether a glyph that a substitution names exists.
+     */
+    public function lastGlyphId(): int
+    {
+        return $this->glyphCount - 1;
+    }
 
     public function supportsCodePoint(int $codePoint): bool
     {
@@ -71,6 +83,11 @@ final readonly class TrueTypeFontAsset
      */
     public function widthForGlyphId(int $glyphId): float
     {
+        // The widths of an instance are worked out glyph by glyph, for those a text shows.
+        if ($this->instance !== null) {
+            return $this->instance->width($glyphId);
+        }
+
         return $this->widthsByGlyphId[$glyphId] ?? $this->missingWidth;
     }
 

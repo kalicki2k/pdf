@@ -37,8 +37,11 @@ final class ShapingEnvironment
         }
 
         $classes = GlyphClasses::load($reader);
-        $substitution = self::read(static fn (): ?GlyphSubstitution => GlyphSubstitution::load($reader));
-        $positioning = self::read(static fn (): ?GlyphPositioning => GlyphPositioning::load($reader));
+        // An instance of a variable font is shaped with the layout that applies at its location.
+        $location = $font->instance?->location();
+        $positioningStore = $font->instance?->positioningStore();
+        $substitution = self::read(static fn (): ?GlyphSubstitution => GlyphSubstitution::load($reader, $location, $positioningStore));
+        $positioning = self::read(static fn (): ?GlyphPositioning => GlyphPositioning::load($reader, $location, $positioningStore));
         $legacyKern = self::read(static fn (): ?LegacyKernTable => LegacyKernTable::load($reader));
 
         if ($substitution === null && $positioning === null && $legacyKern === null) {

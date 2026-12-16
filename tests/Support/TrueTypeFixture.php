@@ -27,6 +27,7 @@ final class TrueTypeFixture
      * @param list<int> $cmapFormats
      * @param null|array{ascent:int, descent:int, lineGap:int, capHeight:int, xHeight:int, strikeoutPosition:int, strikeoutThickness:int, underlinePosition:int, underlineThickness:int, useTypoMetrics?:bool, hhea?:array{ascent:int, descent:int, lineGap:int}, win?:array{ascent:int, descent:int}} $vertical
      * @param array<string, string> $extraTables further tables by tag, such as GSUB, GPOS, GDEF or `kern`
+     * @param null|list<string> $outlines the data of each glyph of the `glyf` table, by glyph id; the glyphs have none without them
      */
     public static function build(
         array $glyphIdByCodePoint,
@@ -34,9 +35,11 @@ final class TrueTypeFixture
         int $unitsPerEm = 1000,
         array $cmapFormats = [4],
         ?array $vertical = null,
-        array $extraTables = []
+        array $extraTables = [],
+        ?array $outlines = null
     ): string {
         $numGlyphs = count($advanceWidths);
+        $outlines ??= array_fill(0, $numGlyphs, '');
         $hheaLine = $vertical['hhea'] ?? $vertical ?? [];
         $hhea = self::packUInt32(0x00010000)
             . self::packInt16($hheaLine['ascent'] ?? 800)
@@ -45,16 +48,22 @@ final class TrueTypeFixture
             . str_repeat("\0", 24)
             . self::packUInt16($numGlyphs);
 
+        $offsets = [0];
+
+        foreach ($outlines as $outline) {
+            $offsets[] = $offsets[count($offsets) - 1] + strlen($outline);
+        }
+
         $tables = [
             'cmap' => self::buildCmapTable($glyphIdByCodePoint, $cmapFormats),
-            'glyf' => '',
+            'glyf' => implode('', $outlines),
             'head' => self::buildHeadTable($unitsPerEm),
             'hhea' => $hhea,
             'hmtx' => implode('', array_map(
                 static fn (int $width): string => self::packUInt16($width) . self::packInt16(0),
                 $advanceWidths
             )),
-            'loca' => str_repeat("\0", ($numGlyphs + 1) * 4),
+            'loca' => implode('', array_map(self::packUInt32(...), $offsets)),
             'maxp' => self::packUInt32(0x00010000) . self::packUInt16($numGlyphs) . str_repeat("\0", 26),
         ];
 
@@ -74,6 +83,7 @@ final class TrueTypeFixture
      * @param list<int> $cmapFormats
      * @param null|array{ascent:int, descent:int, lineGap:int, capHeight:int, xHeight:int, strikeoutPosition:int, strikeoutThickness:int, underlinePosition:int, underlineThickness:int, useTypoMetrics?:bool, hhea?:array{ascent:int, descent:int, lineGap:int}, win?:array{ascent:int, descent:int}} $vertical
      * @param array<string, string> $extraTables further tables by tag, such as GSUB, GPOS, GDEF or `kern`
+     * @param null|list<string> $outlines the data of each glyph of the `glyf` table, by glyph id; the glyphs have none without them
      */
     public static function write(
         string $fileName,
@@ -82,11 +92,12 @@ final class TrueTypeFixture
         int $unitsPerEm = 1000,
         array $cmapFormats = [4],
         ?array $vertical = null,
-        array $extraTables = []
+        array $extraTables = [],
+        ?array $outlines = null
     ): string {
         $path = sys_get_temp_dir() . '/' . uniqid('kalle-font-', true) . '-' . $fileName . '.ttf';
 
-        if (file_put_contents($path, self::build($glyphIdByCodePoint, $advanceWidths, $unitsPerEm, $cmapFormats, $vertical, $extraTables)) === false) {
+        if (file_put_contents($path, self::build($glyphIdByCodePoint, $advanceWidths, $unitsPerEm, $cmapFormats, $vertical, $extraTables, $outlines)) === false) {
             throw new RuntimeException(sprintf('Unable to write the temporary font file "%s".', $path));
         }
 

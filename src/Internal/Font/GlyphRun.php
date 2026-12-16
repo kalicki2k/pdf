@@ -25,7 +25,7 @@ final class GlyphRun
     private const int FLAG_IGNORE_MARKS = 0x0008;
     private const int FLAG_USE_MARK_FILTERING_SET = 0x0010;
 
-    /** @var list<array{glyph:int, codePoints:list<int>, class:int, advance:int, offset:int}> */
+    /** @var list<array{glyph:int, codePoints:list<int>, class:int, advance:float, offset:float}> */
     public array $items = [];
 
     /** @var list<array{0:int,1:?int}> the flags of the lookups that the current one is applied from */
@@ -108,7 +108,7 @@ final class GlyphRun
      * @param null|int $character the character that is shown, which is not among the code points when a
      *                            decomposed character was composed again or when the part carries none
      *
-     * @return array{glyph:int, codePoints:list<int>, class:int, advance:int, offset:int}
+     * @return array{glyph:int, codePoints:list<int>, class:int, advance:float, offset:float}
      */
     public function item(int $glyphId, array $codePoints, ?int $character = null): array
     {
@@ -116,8 +116,8 @@ final class GlyphRun
             'glyph' => $glyphId,
             'codePoints' => $codePoints,
             'class' => $this->classify($glyphId, $character ?? ($codePoints[0] ?? null)),
-            'advance' => 0,
-            'offset' => 0,
+            'advance' => 0.0,
+            'offset' => 0.0,
         ];
     }
 
@@ -127,7 +127,7 @@ final class GlyphRun
      *
      * @param list<int> $codePoints
      *
-     * @return array{glyph:int, codePoints:list<int>, class:int, advance:int, offset:int}
+     * @return array{glyph:int, codePoints:list<int>, class:int, advance:float, offset:float}
      */
     public function derivedItem(int $index, int $glyphId, array $codePoints): array
     {
@@ -144,7 +144,7 @@ final class GlyphRun
      * Adds a horizontal adjustment in font units: the advance changes where the next glyph starts, the
      * placement shifts this glyph alone.
      */
-    public function move(int $index, int $placement, int $advance): void
+    public function move(int $index, float|int $placement, float|int $advance): void
     {
         $item = $this->items[$index];
         $item['offset'] += $placement;
