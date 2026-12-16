@@ -31,7 +31,7 @@ final class PngInterlacingTest extends TestCase
         ])));
 
         self::assertCount(1, $images);
-        self::assertSame("\0" . implode("\0", $rows), PdfImageStreams::inflate($images[0]['data']));
+        self::assertSame(implode('', $rows), PdfImageStreams::rows($images[0]));
     }
 
     public function testInterlacedRgbaPngIsDecodedToTheOriginalColorAndAlpha(): void
@@ -43,8 +43,8 @@ final class PngInterlacingTest extends TestCase
             'filters' => [4, 4, 4, 2, 2, 2, 1, 1, 1, 3, 3, 3, 0, 0, 0, 4, 1, 2, 3, 0, 4, 2, 1],
         ])));
 
-        self::assertSame("\0" . implode("\0", self::colorRowsOf($samples)), PdfImageStreams::inflate($color['data']));
-        self::assertSame(self::alphaOf($samples), PdfImageStreams::inflate($mask['data']));
+        self::assertSame(implode('', self::colorRowsOf($samples)), PdfImageStreams::rows($color));
+        self::assertSame(self::alphaOf($samples), PdfImageStreams::rows($mask));
     }
 
     public function testInterlacedTwoBitPalettePngWithTransparencyIsDecoded(): void
@@ -60,8 +60,8 @@ final class PngInterlacingTest extends TestCase
             'transparency' => pack('C*', 0, 64, 128, 255),
         ])));
 
-        self::assertSame("\0" . implode("\0", $rows), PdfImageStreams::inflate($color['data']));
-        self::assertSame(self::paletteAlphaOf($indices, $alpha), PdfImageStreams::inflate($mask['data']));
+        self::assertSame(implode('', $rows), PdfImageStreams::rows($color));
+        self::assertSame(self::paletteAlphaOf($indices, $alpha), PdfImageStreams::rows($mask));
     }
 
     public function testInterlacedImagesWithEmptyPassesMatchTheirProgressiveCounterparts(): void
@@ -82,8 +82,8 @@ final class PngInterlacingTest extends TestCase
             )));
 
             self::assertCount(2, $interlaced, $label);
-            self::assertSame(PdfImageStreams::inflate($progressive[0]['data']), PdfImageStreams::inflate($interlaced[0]['data']), 'color ' . $label);
-            self::assertSame(PdfImageStreams::inflate($progressive[1]['data']), PdfImageStreams::inflate($interlaced[1]['data']), 'alpha ' . $label);
+            self::assertSame(PdfImageStreams::rows($progressive[0]), PdfImageStreams::rows($interlaced[0]), 'color ' . $label);
+            self::assertSame(PdfImageStreams::rows($progressive[1]), PdfImageStreams::rows($interlaced[1]), 'alpha ' . $label);
         }
     }
 
@@ -95,8 +95,8 @@ final class PngInterlacingTest extends TestCase
             'filters' => [1, 2, 3, 4, 4, 3, 2, 1, 0, 4, 4, 4, 4, 4, 1, 1, 2, 2, 3, 3, 0, 2, 4, 1, 3],
         ])));
 
-        self::assertSame("\0" . implode("\0", self::colorRowsOf($samples)), PdfImageStreams::inflate($color['data']));
-        self::assertSame(self::alphaOf($samples), PdfImageStreams::inflate($mask['data']));
+        self::assertSame(implode('', self::colorRowsOf($samples)), PdfImageStreams::rows($color));
+        self::assertSame(self::alphaOf($samples), PdfImageStreams::rows($mask));
     }
 
     public function testSubByteFilteredRowsAreDecodedToTheOriginalPixels(): void
@@ -112,7 +112,7 @@ final class PngInterlacingTest extends TestCase
         [$color, $mask] = PdfImageStreams::extract($this->render($png));
 
         self::assertSame(PngFixture::idatOf($png), $color['data']);
-        self::assertSame(self::paletteAlphaOf($indices, [200, 100, 50, 25]), PdfImageStreams::inflate($mask['data']));
+        self::assertSame(self::paletteAlphaOf($indices, [200, 100, 50, 25]), PdfImageStreams::rows($mask));
     }
 
     public function testImageDataSplitAcrossManyChunksDecodesToTheSameDocument(): void

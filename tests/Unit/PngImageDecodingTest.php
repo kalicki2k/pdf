@@ -34,19 +34,19 @@ final class PngImageDecodingTest extends TestCase
         [$color, $mask] = $images;
 
         self::assertMatchesRegularExpression(
-            '~/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode '
-            . '/DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns 2 >> /SMask \d+ 0 R~',
+            // The image is too small for the filter to make its rows smaller, so they carry no filter types.
+            '~/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /SMask \d+ 0 R~',
             $color['dictionary']
         );
         self::assertSame(
-            "\0" . pack('C*', 255, 0, 0, 0, 255, 0) . "\0" . pack('C*', 0, 0, 255, 255, 255, 255),
-            PdfImageStreams::inflate($color['data'])
+            pack('C*', 255, 0, 0, 0, 255, 0) . pack('C*', 0, 0, 255, 255, 255, 255),
+            PdfImageStreams::rows($color)
         );
         self::assertMatchesRegularExpression(
             '~/Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length \d+\s*$~',
             $mask['dictionary']
         );
-        self::assertSame(pack('C*', 255, 128, 64, 0), PdfImageStreams::inflate($mask['data']));
+        self::assertSame(pack('C*', 255, 128, 64, 0), PdfImageStreams::rows($mask));
     }
 
     public function testGrayAlphaPngKeepsGrayColorAndSeparatesAlpha(): void
@@ -57,12 +57,11 @@ final class PngImageDecodingTest extends TestCase
         ]))));
 
         self::assertMatchesRegularExpression(
-            '~/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode '
-            . '/DecodeParms << /Predictor 15 /Colors 1 /BitsPerComponent 8 /Columns 2 >> /SMask \d+ 0 R~',
+            '~/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /SMask \d+ 0 R~',
             $color['dictionary']
         );
-        self::assertSame("\0\x0A\x1E\0\x14\x28", PdfImageStreams::inflate($color['data']));
-        self::assertSame("\xFF\x80\0\xC8", PdfImageStreams::inflate($mask['data']));
+        self::assertSame("\x0A\x1E\x14\x28", PdfImageStreams::rows($color));
+        self::assertSame("\xFF\x80\0\xC8", PdfImageStreams::rows($mask));
     }
 
     public function testSixteenBitAlphaPngKeepsSixteenBitColorAndTheHighAlphaByte(): void
@@ -72,15 +71,14 @@ final class PngImageDecodingTest extends TestCase
         ]))));
 
         self::assertMatchesRegularExpression(
-            '~/ColorSpace /DeviceRGB /BitsPerComponent 16 /Filter /FlateDecode '
-            . '/DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 16 /Columns 2 >> /SMask \d+ 0 R~',
+            '~/ColorSpace /DeviceRGB /BitsPerComponent 16 /Filter /FlateDecode /SMask \d+ 0 R~',
             $color['dictionary']
         );
         self::assertSame(
-            "\0" . pack('n*', 0xAB12, 0x34CD, 0x56EF, 0x0001, 0xFFFF, 0x8000),
-            PdfImageStreams::inflate($color['data'])
+            pack('n*', 0xAB12, 0x34CD, 0x56EF, 0x0001, 0xFFFF, 0x8000),
+            PdfImageStreams::rows($color)
         );
-        self::assertSame(pack('C*', 0x80, 0x7F), PdfImageStreams::inflate($mask['data']));
+        self::assertSame(pack('C*', 0x80, 0x7F), PdfImageStreams::rows($mask));
     }
 
     public function testFourBitGrayAlphaPngIsExpandedToEightBit(): void
@@ -94,12 +92,11 @@ final class PngImageDecodingTest extends TestCase
         )));
 
         self::assertMatchesRegularExpression(
-            '~/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode '
-            . '/DecodeParms << /Predictor 15 /Colors 1 /BitsPerComponent 8 /Columns 3 >> /SMask \d+ 0 R~',
+            '~/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /SMask \d+ 0 R~',
             $color['dictionary']
         );
-        self::assertSame("\0" . pack('C*', 255, 136, 0), PdfImageStreams::inflate($color['data']));
-        self::assertSame(pack('C*', 0, 255, 68), PdfImageStreams::inflate($mask['data']));
+        self::assertSame(pack('C*', 255, 136, 0), PdfImageStreams::rows($color));
+        self::assertSame(pack('C*', 0, 255, 68), PdfImageStreams::rows($mask));
     }
 
     public function testPalettePngIsEmbeddedAsIndexedImageWithItsOriginalData(): void
@@ -144,7 +141,7 @@ final class PngImageDecodingTest extends TestCase
             $color['dictionary']
         );
         self::assertSame(PngFixture::idatOf($png), $color['data']);
-        self::assertSame(pack('C*', 128, 0, 255, 0), PdfImageStreams::inflate($mask['data']));
+        self::assertSame(pack('C*', 128, 0, 255, 0), PdfImageStreams::rows($mask));
     }
 
     public function testTwoBitPalettePngWithTransparencyIsDecoded(): void
@@ -161,7 +158,7 @@ final class PngImageDecodingTest extends TestCase
             $color['dictionary']
         );
         self::assertSame(PngFixture::idatOf($png), $color['data']);
-        self::assertSame(pack('C*', 10, 20, 30, 255, 20), PdfImageStreams::inflate($mask['data']));
+        self::assertSame(pack('C*', 10, 20, 30, 255, 20), PdfImageStreams::rows($mask));
     }
 
     public function testOneBitGrayscalePngIsPassedThrough(): void
@@ -208,21 +205,21 @@ final class PngImageDecodingTest extends TestCase
         [$color, $mask] = PdfImageStreams::extract($this->render($eightBit));
 
         self::assertSame(PngFixture::idatOf($eightBit), $color['data']);
-        self::assertSame("\0\xFF\0\xFF", PdfImageStreams::inflate($mask['data']));
+        self::assertSame("\0\xFF\0\xFF", PdfImageStreams::rows($mask));
 
         $sixteenBit = PngFixture::build(3, 1, 16, 0, PngFixture::rows16([[0x0102, 0xFFFF, 0x0102]]), [
             'transparency' => pack('n', 0x0102),
         ]);
         [, $mask] = PdfImageStreams::extract($this->render($sixteenBit));
 
-        self::assertSame("\0\xFF\0", PdfImageStreams::inflate($mask['data']));
+        self::assertSame("\0\xFF\0", PdfImageStreams::rows($mask));
 
         $twoBit = PngFixture::build(5, 1, 2, 0, [PngFixture::packBits([0, 1, 2, 3, 1], 2)], [
             'transparency' => pack('n', 1),
         ]);
         [, $mask] = PdfImageStreams::extract($this->render($twoBit));
 
-        self::assertSame("\xFF\0\xFF\xFF\0", PdfImageStreams::inflate($mask['data']));
+        self::assertSame("\xFF\0\xFF\xFF\0", PdfImageStreams::rows($mask));
     }
 
     public function testRgbTransparencyBecomesABinarySoftMask(): void
@@ -233,7 +230,64 @@ final class PngImageDecodingTest extends TestCase
         [$color, $mask] = PdfImageStreams::extract($this->render($png));
 
         self::assertSame(PngFixture::idatOf($png), $color['data']);
-        self::assertSame("\0\xFF", PdfImageStreams::inflate($mask['data']));
+        self::assertSame("\0\xFF", PdfImageStreams::rows($mask));
+    }
+
+    public function testAPhotographIsStoredAsTheDifferenceOfItsRowsToTheRowAbove(): void
+    {
+        // Every row is the one above with a little added.
+        $samples = [];
+
+        for ($y = 0; $y < 24; ++$y) {
+            $row = [];
+
+            for ($x = 0; $x < 32; ++$x) {
+                array_push($row, ($x * 3 + $y * 2) & 0xFF, ($x * 2 + $y * 5) & 0xFF, ($x * 7 + $y) & 0xFF, 255 - ($x % 3));
+            }
+
+            $samples[] = $row;
+        }
+
+        [$color, $mask] = PdfImageStreams::extract($this->render(PngFixture::build(32, 24, 8, 6, PngFixture::rows8($samples))));
+
+        // The rows carry the filter type, which is why the image states the PNG predictor.
+        self::assertMatchesRegularExpression(
+            '~/Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns 32 >> /SMask \d+ 0 R~',
+            $color['dictionary']
+        );
+        self::assertSame("\2", PdfImageStreams::inflate($color['data'])[0]);
+        self::assertSame(implode('', self::colorRowsOf($samples)), PdfImageStreams::rows($color));
+        self::assertSame(implode('', array_map(
+            static fn (array $row): string => pack('C*', ...array_map(static fn (int $x): int => $row[4 * $x + 3], range(0, 31))),
+            $samples
+        )), PdfImageStreams::rows($mask));
+    }
+
+    public function testAFlatImageStaysAsItIsWhenTheFilterWouldOnlyAddToItsRows(): void
+    {
+        // Every pixel is the same, so the rows as they are repeat exactly.
+        $row = pack('C*', ...array_merge(...array_fill(0, 40, [10, 200, 30, 255])));
+
+        [$color, $mask] = PdfImageStreams::extract($this->render(PngFixture::build(40, 30, 8, 6, array_fill(0, 30, $row))));
+
+        self::assertStringNotContainsString('/DecodeParms', $color['dictionary']);
+        self::assertStringNotContainsString('/DecodeParms', $mask['dictionary']);
+        self::assertSame(str_repeat(pack('C*', 10, 200, 30), 40 * 30), PdfImageStreams::rows($color));
+        self::assertSame(str_repeat("\xFF", 40 * 30), PdfImageStreams::rows($mask));
+    }
+
+    /**
+     * The color samples of RGBA rows, without their alpha.
+     *
+     * @param list<list<int>> $samples
+     * @return list<string>
+     */
+    private static function colorRowsOf(array $samples): array
+    {
+        return array_map(static fn (array $row): string => pack('C*', ...array_merge(...array_map(
+            static fn (int $x): array => array_slice($row, 4 * $x, 3),
+            range(0, intdiv(count($row), 4) - 1)
+        ))), $samples);
     }
 
     private function temporaryFile(string $content, string $label): string

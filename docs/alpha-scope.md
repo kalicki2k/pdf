@@ -131,6 +131,7 @@ This document describes the current release scope without roadmap promises.
 - The ascent, descent and line gap of a font are the set it asks for by the `USE_TYPO_METRICS` flag of its `OS/2` table, otherwise those of its `hhea` table, and where `hhea` names no ascent and no descent, the Windows ones of `OS/2`; a set that names neither does not count.
 - Image files must exist, be readable and match the currently supported format subset.
 - PNG images with interlaced rows, an alpha channel or `tRNS` transparency are decoded and need the `zlib` extension; other PNG images are handed to PDF unchanged.
+- Decoded PNG rows are deflated as they are and as their difference to the row above, and the smaller stream is kept, so no image grows by the filter.
 - Animated PNGs fail clearly with `UnsupportedImageException`, malformed PNG data fails clearly with `InvalidImageException`.
 
 ## Likely Future Directions

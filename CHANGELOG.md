@@ -10,6 +10,7 @@ The project uses a simple changelog with explicit alpha scope notes instead of r
 
 - The advance widths and the kerning of an embedded font are no longer rounded to thousandths of the font size: text is measured with the exact values, a PDF states the widths with their hundredths in `/W` and the kerning with two decimals in the text array, and a viewer places the glyphs where the measurement put them
 - Text blocks shape a paragraph in one piece, as a layout engine does, and break the lines by the shaped width of each line, so the kerning between the words counts for the break and for the alignment; before, the widths of the words were added up and a line could be up to two points wider than it was drawn
+- PNG rows that the library decodes, those with alpha or interlacing, are deflated as they are and as their difference to the row above, and the smaller stream is kept; photographs with alpha take about a fifth to a quarter less space and flat images stay as they are. A stream whose rows stay as they are is written without `DecodeParms`; before, the color rows carried a filter type of none before every row
 
 ### Fixed
 

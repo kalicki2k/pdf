@@ -92,7 +92,7 @@ Embedded font assets live separately under `Kalle\Pdf\Internal\Font`:
 - `GlyphRun` is the glyph sequence the lookups work on, with the characters every glyph stands for
 - `FontUnits` converts font units to thousandths of the font size, exactly for the widths text is measured and drawn with and rounded for the values a PDF states as whole numbers
 
-Image metadata and format validation live under `Kalle\Pdf\Internal\Image`. That layer produces a shared internal `PdfImage` model while JPEG and PNG readers stay format-specific. `PngImageDecoder` handles the PNG variants that PDF cannot read from the PNG filter stream directly: interlaced rows and pixels carrying alpha.
+Image metadata and format validation live under `Kalle\Pdf\Internal\Image`. That layer produces a shared internal `PdfImage` model while JPEG and PNG readers stay format-specific. `PngImageDecoder` handles the PNG variants that PDF cannot read from the PNG filter stream directly: interlaced rows and pixels carrying alpha. `RowDeflater` deflates the decoded rows twice, as they are and each as its difference to the row above, and keeps the smaller stream; only the second form carries filter types and needs the `DecodeParms` of the PNG predictor.
 
 Document-owned image assets now also live under `Kalle\Pdf\Internal\Image`:
 
@@ -269,7 +269,7 @@ The current writer produces:
 - font resources for built-in Helvetica and document-registered embedded TrueType fonts
 - image XObjects with deterministic reuse for identical image content
 - imported-page Form XObjects plus cloned external page/resource objects for the current supported external-PDF subset
-- PNG XObjects with `FlateDecode` and matching `DecodeParms` for PNG predictor data, plus indexed color spaces for palette PNGs and separate 8-bit soft-mask XObjects (`/SMask`) for PNG alpha
+- PNG XObjects with `FlateDecode` and matching `DecodeParms` for PNG predictor data, plus indexed color spaces for palette PNGs and separate 8-bit soft-mask XObjects (`/SMask`) for PNG alpha; decoded rows whose difference to the row above made them smaller carry that filter type, the others are written as they are without `DecodeParms`
 - optional `/Info` dictionary when document metadata is present
 - cross-reference table
 - trailer with `startxref` and `%%EOF`

@@ -134,8 +134,8 @@ final class PngImageRejectionTest extends TestCase
 
         self::assertCount(2, $images);
         self::assertMatchesRegularExpression('~/SMask \d+ 0 R~', $images[0]['dictionary']);
-        self::assertSame("\0\x01\x02\x03\x04\x05\x06", PdfImageStreams::inflate($images[0]['data']));
-        self::assertSame("\0\xFF", PdfImageStreams::inflate($images[1]['data']));
+        self::assertSame("\x01\x02\x03\x04\x05\x06", PdfImageStreams::rows($images[0]));
+        self::assertSame("\0\xFF", PdfImageStreams::rows($images[1]));
     }
 
     public function testAlphaPngIsDecodedOnceAndReusedAcrossPlacements(): void

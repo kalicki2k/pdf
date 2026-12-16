@@ -622,7 +622,7 @@ Not supported today:
 | JPEG | 8-bit grayscale, 8-bit RGB | CMYK and other JPEG color models |
 | PNG | every color type (grayscale, RGB, palette, grayscale+alpha, RGBA), bit depths 1/2/4/8/16, Adam7 interlacing and `tRNS` transparency | animation, color management (`gAMA`, `iCCP` and `sRGB` chunks are ignored) |
 
-PNG alpha becomes a separate 8-bit soft-mask image (`/SMask`) with the same dimensions, and palette PNGs become indexed color spaces. Non-interlaced grayscale, RGB and palette PNGs without transparency are handed to PDF unchanged as PNG predictor data; everything else is decoded. Decoding requires the `zlib` extension. Decoded rows are written without PNG row filters, so photographic images with alpha grow compared with their PNG source.
+PNG alpha becomes a separate 8-bit soft-mask image (`/SMask`) with the same dimensions, and palette PNGs become indexed color spaces. Non-interlaced grayscale, RGB and palette PNGs without transparency are handed to PDF unchanged as PNG predictor data; everything else is decoded. Decoding requires the `zlib` extension. Decoded rows are deflated twice, as they are and each as its difference to the row above, and the smaller stream is kept, which makes photographs with alpha smaller while flat images stay as they are.
 
 Image data is reused deterministically within one document when the same underlying image content is placed more than once.
 

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kalle\Pdf\Internal\Image;
 
-use DeflateContext;
 use InflateContext;
 use Kalle\Pdf\Exception\InvalidImageException;
 use LogicException;
@@ -13,6 +12,8 @@ use RuntimeException;
 /**
  * Decodes the PNG variants that PDF cannot read directly from the PNG filter stream:
  * interlaced rows and pixels carrying alpha. Alpha becomes a separate 8-bit soft mask.
+ * The decoded rows are deflated as they are or as their difference to the row above,
+ * whichever makes the smaller stream.
  */
 final class PngImageDecoder
 {
@@ -85,69 +86,67 @@ final class PngImageDecoder
         $hasTransparency = $this->transparency !== null;
         $colorIsDecoded = $hasAlphaChannel || $this->header['interlace'] === 1;
 
-        [$colorData, $maskData] = $this->compressRows($idat, $colorIsDecoded, $hasAlphaChannel || $hasTransparency);
+        [$color, $mask] = $this->compressRows($idat, $colorIsDecoded, $hasAlphaChannel || $hasTransparency);
 
         $colorBits = $hasAlphaChannel && $this->header['bitDepth'] < 8 ? 8 : $this->header['bitDepth'];
+        // The PNG predictor of the color data: the PNG filters of the data that is passed through, or the
+        // difference to the row above where it made the decoded rows smaller.
+        $colorDecodeParameters = new ImageDecodeParameters(
+            15,
+            $colorType === 2 || $colorType === 6 ? 3 : 1,
+            $colorBits,
+            $this->header['width']
+        );
 
         return new PdfImage(
             $this->key,
             $this->path,
-            $colorIsDecoded ? $colorData : $idat,
+            $color === null ? $idat : $color[0],
             $this->header['width'],
             $this->header['height'],
             $colorBits,
             $colorType === 0 || $colorType === 4 ? '/DeviceGray' : '/DeviceRGB',
             '/FlateDecode',
-            new ImageDecodeParameters(
-                15,
-                $colorType === 2 || $colorType === 6 ? 3 : 1,
-                $colorBits,
-                $this->header['width']
-            ),
+            $color === null || $color[1] ? $colorDecodeParameters : null,
             $colorType === 3 ? $this->palette : null,
-            $maskData === null ? null : new PdfImage(
+            $mask === null ? null : new PdfImage(
                 $this->key . '-soft-mask',
                 $this->path,
-                $maskData,
+                $mask[0],
                 $this->header['width'],
                 $this->header['height'],
                 8,
                 '/DeviceGray',
-                '/FlateDecode'
+                '/FlateDecode',
+                $mask[1] ? new ImageDecodeParameters(15, 1, 8, $this->header['width']) : null
             )
         );
     }
 
     /**
-     * @return array{string, ?string} deflate-compressed PNG predictor color rows and optional 8-bit soft-mask rows
+     * The color rows and the 8-bit soft-mask rows, each deflated as they are and as their difference to the
+     * row above, keeping the smaller stream.
+     *
+     * @return array{null|array{string, bool}, null|array{string, bool}} the stream of the color rows and that of the mask rows, each with whether its rows carry the filter type of the PNG predictor; no color rows when the PNG data is passed through
      */
     private function compressRows(string $idat, bool $colorIsDecoded, bool $hasMask): array
     {
-        $colorDeflater = $colorIsDecoded ? self::startDeflating() : null;
-        $maskDeflater = $hasMask ? self::startDeflating() : null;
-        $colorData = '';
-        $maskData = '';
+        $color = $colorIsDecoded ? new RowDeflater() : null;
+        $mask = $hasMask ? new RowDeflater() : null;
 
-        $this->forEachImageRow($idat, function (string $row) use ($colorDeflater, $maskDeflater, &$colorData, &$maskData): void {
-            if ($colorDeflater === null && $maskDeflater === null) {
-                return;
-            }
-
+        $this->forEachImageRow($idat, function (string $row) use ($color, $mask): void {
             [$colorRow, $alphaRow] = $this->splitRow($row);
 
-            if ($colorDeflater !== null) {
-                $colorData .= self::compress($colorDeflater, "\0" . $colorRow);
+            if ($color !== null) {
+                $color->add($colorRow);
             }
 
-            if ($maskDeflater !== null && $alphaRow !== null) {
-                $maskData .= self::compress($maskDeflater, $alphaRow);
+            if ($mask !== null && $alphaRow !== null) {
+                $mask->add($alphaRow);
             }
         });
 
-        return [
-            $colorDeflater === null ? '' : $colorData . self::compress($colorDeflater, '', ZLIB_FINISH),
-            $maskDeflater === null ? null : $maskData . self::compress($maskDeflater, '', ZLIB_FINISH),
-        ];
+        return [$color?->finish(), $mask?->finish()];
     }
 
     /**
@@ -489,27 +488,5 @@ final class PngImageDecoder
         }
 
         return $inflater;
-    }
-
-    private static function startDeflating(): DeflateContext
-    {
-        $deflater = deflate_init(ZLIB_ENCODING_DEFLATE);
-
-        if ($deflater === false) {
-            throw new RuntimeException('Unable to start compressing PNG image data.');
-        }
-
-        return $deflater;
-    }
-
-    private static function compress(DeflateContext $deflater, string $data, int $flushMode = ZLIB_NO_FLUSH): string
-    {
-        $compressed = @deflate_add($deflater, $data, $flushMode);
-
-        if ($compressed === false) {
-            throw new RuntimeException('Unable to compress decoded PNG image data.');
-        }
-
-        return $compressed;
     }
 }
