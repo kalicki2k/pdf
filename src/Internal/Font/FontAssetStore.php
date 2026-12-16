@@ -20,17 +20,17 @@ final class FontAssetStore
 
     private UnsupportedTextBehavior $unsupportedTextBehavior = UnsupportedTextBehavior::Fail;
 
-    public function resolvePath(string $path): FontAssetReference
+    public function resolvePath(string $path, ?CharacterRanges $characterRanges = null): FontAssetReference
     {
         $resolvedPath = realpath($path);
 
-        if ($resolvedPath !== false && isset($this->pathKeys[$resolvedPath])) {
-            return new FontAssetReference($this->pathKeys[$resolvedPath]);
+        if ($resolvedPath !== false && isset($this->pathKeys[$this->registrationKey($resolvedPath, $characterRanges)])) {
+            return new FontAssetReference($this->pathKeys[$this->registrationKey($resolvedPath, $characterRanges)]);
         }
 
-        $font = TrueTypeFontReader::fromPath($path);
+        $font = TrueTypeFontReader::fromPath($path, $characterRanges);
         $this->fonts[$font->key] ??= $font;
-        $this->pathKeys[$font->path] = $font->key;
+        $this->pathKeys[$this->registrationKey($font->path, $font->characterRanges)] = $font->key;
 
         return new FontAssetReference($font->key);
     }
@@ -38,9 +38,18 @@ final class FontAssetStore
     public function importAsset(TrueTypeFontAsset $font): FontAssetReference
     {
         $this->fonts[$font->key] ??= $font;
-        $this->pathKeys[$font->path] = $font->key;
+        $this->pathKeys[$this->registrationKey($font->path, $font->characterRanges)] = $font->key;
 
         return new FontAssetReference($font->key);
+    }
+
+    /**
+     * A file is registered under its path and its character ranges: under other ranges it shows other
+     * characters and is another font.
+     */
+    private function registrationKey(string $path, ?CharacterRanges $characterRanges): string
+    {
+        return $path . "\0" . $characterRanges?->key();
     }
 
     public function fontFor(FontAssetReference $reference): TrueTypeFontAsset

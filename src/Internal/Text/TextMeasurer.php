@@ -6,6 +6,7 @@ namespace Kalle\Pdf\Internal\Text;
 
 use Kalle\Pdf\Exception\UnsupportedTextException;
 use Kalle\Pdf\Internal\Font\FontAssetCollection;
+use Kalle\Pdf\TextPositions;
 use LogicException;
 
 final class TextMeasurer
@@ -38,7 +39,7 @@ final class TextMeasurer
      *
      * @throws UnsupportedTextException
      */
-    public function positions(TextRun $textRun, float $fontSize, array $offsets): TextPositions
+    public function positions(TextRun $textRun, float $fontSize, array $offsets, float $characterSpacing = 0.0): TextPositions
     {
         // What the code units add to the width of the text up to an offset. A code unit belongs to the text up to the end of its character.
         $added = [];
@@ -81,7 +82,7 @@ final class TextMeasurer
             $codeUnitsByOffset[$offset] = $units;
         }
 
-        return new TextPositions($fontSize, $widths, $codeUnitsByOffset);
+        return new TextPositions($fontSize, $widths, $codeUnitsByOffset, $characterSpacing);
     }
 
     /**

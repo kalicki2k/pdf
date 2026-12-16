@@ -9,7 +9,7 @@ use Kalle\Pdf\Exception\UnsupportedFontException;
 
 final class TrueTypeFontReader
 {
-    public static function fromPath(string $path): TrueTypeFontAsset
+    public static function fromPath(string $path, ?CharacterRanges $characterRanges = null): TrueTypeFontAsset
     {
         $resolvedPath = realpath($path);
 
@@ -23,10 +23,10 @@ final class TrueTypeFontReader
             throw new InvalidFontException(sprintf('Unable to read font file: "%s".', $resolvedPath));
         }
 
-        return (new self())->parse($resolvedPath, $data);
+        return (new self())->parse($resolvedPath, $data, $characterRanges);
     }
 
-    private function parse(string $path, string $data): TrueTypeFontAsset
+    private function parse(string $path, string $data, ?CharacterRanges $characterRanges): TrueTypeFontAsset
     {
         $sfntVersion = substr($data, 0, 4);
 
@@ -62,6 +62,16 @@ final class TrueTypeFontReader
         $glyphIdByCodePoint = $cmap['format'] === 12
             ? $this->buildGlyphIdMapFromGroups($data, $cmap['groupsOffset'], $cmap['numGroups'])
             : $this->buildGlyphIdMapFromSegments($data, $cmap);
+
+        if ($characterRanges !== null) {
+            // A character outside the ranges is as little in the font as one without a glyph, so that the text
+            // goes on to the font that shows it.
+            $glyphIdByCodePoint = array_filter(
+                $glyphIdByCodePoint,
+                static fn (int $glyphId, int $codePoint): bool => $characterRanges->contains($codePoint),
+                ARRAY_FILTER_USE_BOTH
+            );
+        }
 
         $postScriptName = $this->readPostScriptName($data, $tables, pathinfo($path, PATHINFO_FILENAME));
         $flags = 32;
@@ -113,7 +123,8 @@ final class TrueTypeFontReader
             : intdiv($xHeight ?? $capHeight, 2);
 
         return new TrueTypeFontAsset(
-            key: hash('sha256', $data),
+            // The same file under other ranges shows other characters and is another font.
+            key: hash('sha256', $data) . ($characterRanges === null ? '' : '.' . $characterRanges->key()),
             path: $path,
             data: $data,
             postScriptName: $postScriptName,
@@ -135,7 +146,8 @@ final class TrueTypeFontReader
             stemV: $stemV,
             missingWidth: $missingWidth,
             widthsByGlyphId: $widthsByGlyphId,
-            glyphIdByCodePoint: $glyphIdByCodePoint
+            glyphIdByCodePoint: $glyphIdByCodePoint,
+            characterRanges: $characterRanges
         );
     }
 

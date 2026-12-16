@@ -119,7 +119,8 @@ final class TrueTypeSubsetBuilder
             widthsByGlyphId: array_values($subsetWidthsByGlyphId),
             glyphIdByCodePoint: $subsetGlyphIdByCodePoint,
             shapingSource: $font,
-            subsetGlyphIdByOriginalGlyphId: $canonicalSubsetGlyphIdByOriginalGlyphId
+            subsetGlyphIdByOriginalGlyphId: $canonicalSubsetGlyphIdByOriginalGlyphId,
+            characterRanges: $font->characterRanges
         );
     }
 

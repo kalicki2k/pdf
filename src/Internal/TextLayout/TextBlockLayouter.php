@@ -7,9 +7,9 @@ namespace Kalle\Pdf\Internal\TextLayout;
 use Kalle\Pdf\Exception\UnsupportedTextException;
 use Kalle\Pdf\Internal\Text\FontReference;
 use Kalle\Pdf\Internal\Text\TextMeasurer;
-use Kalle\Pdf\Internal\Text\TextPositions;
 use Kalle\Pdf\Internal\Text\TextRun;
 use Kalle\Pdf\TextAlignment;
+use Kalle\Pdf\TextPositions;
 
 final class TextBlockLayouter
 {

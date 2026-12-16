@@ -8,6 +8,9 @@ use Kalle\Pdf\Tests\Support\OpenTypeLayoutFixture as Layout;
 use Kalle\Pdf\Tests\Support\TestFont as Font;
 use PHPUnit\Framework\TestCase;
 
+use function pack;
+use function strlen;
+
 final class GlyphSubstitutionTest extends TestCase
 {
     protected function tearDown(): void
@@ -180,6 +183,25 @@ final class GlyphSubstitutionTest extends TestCase
             ['calt' => ['rule' => ['type' => 5, 'subtables' => [Layout::contextual(false, 3, null, [
                 Layout::rule([], [Layout::coverage([Font::D]), Layout::coverage([Font::A])], [], [[1, 1]]),
             ])]]]],
+            null,
+            ['toC' => self::single([Font::A], [Font::C])]
+        );
+
+        self::assertSame([[Font::D, [0x44]], [Font::C, [0x41]]], Font::glyphs(['GSUB' => $table], 'DA'));
+        self::assertSame([[Font::A, [0x41]], [Font::A, [0x41]]], Font::glyphs(['GSUB' => $table], 'AA'));
+    }
+
+    public function testASimpleContextOfTheThirdFormatIsLaidOutAsTheSpecificationStates(): void
+    {
+        // The same rule as above, with its subtable written by hand as the specification lays it out and not by the
+        // builder of the fixtures: the format, the count of the glyphs, the count of the records, the coverage offsets
+        // of the glyphs, the record, then the coverage tables. Lookup 0 is the rule; lookup 1 turns A into C.
+        $behind = Layout::coverage([Font::D]);
+        $next = Layout::coverage([Font::A]);
+        $start = 14;
+        $subtable = pack('n3', 3, 2, 1) . pack('n2', $start, $start + strlen($behind)) . pack('n2', 1, 1) . $behind . $next;
+        $table = Font::substitution(
+            ['calt' => ['rule' => ['type' => 5, 'subtables' => [$subtable]]]],
             null,
             ['toC' => self::single([Font::A], [Font::C])]
         );
@@ -459,9 +481,8 @@ final class GlyphSubstitutionTest extends TestCase
 
     public function testFeaturesThatTextLayoutDoesNotApplyByDefaultAreLeftOut(): void
     {
-        // `locl` belongs to other scripts than the one at hand, and stylistic sets are a choice.
+        // Stylistic alternates and stylistic sets are a choice of the text.
         $table = Font::substitution([
-            'locl' => ['localized' => self::single([Font::A], [Font::ANOTHER_A])],
             'salt' => ['stylish' => self::single([Font::A], [Font::ANOTHER_A])],
             'ss01' => ['set' => self::single([Font::B], [Font::D])],
             'liga' => ['ligatures' => Font::ligatures()],

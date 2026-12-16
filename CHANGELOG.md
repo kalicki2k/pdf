@@ -6,6 +6,26 @@ The project uses a simple changelog with explicit alpha scope notes instead of r
 
 ## [Unreleased]
 
+### Added
+
+- `TextOptions::andLanguage()` names the language of a text as a BCP 47 tag and selects the language system of the font's scripts, as the Romanian forms of s and t with a comma below or the Catalan `l·l`
+- `TextOptions::andOpenTypeFeatures()` switches OpenType features of a text on or off by their tag, such as `tnum` for tabular figures, and switches a default feature such as `liga` off
+- `Document::measureTextPositions()` measures a text once and gives `TextPositions`, which names the place behind every character with the width of the text up to it; the width between two of those places is that of the piece in between with the kerning and ligatures at its ends as the whole text shapes them, for a consumer that breaks a text into lines itself. The class was internal and named its offsets only for the text blocks of the library
+- `Document::registerFont()` and `Document::registerFallbackFont()` take the characters a file shows as ranges of code points, as the `unicode-range` of a CSS `@font-face` rule limits a file: the font takes no character outside them, neither as it is nor as its parts, and the same file under other ranges is another font
+- `TextOptions::andFallbackFonts()` gives a text its own fallback fonts for fixed text and measurement, which come before the fallback fonts of the document
+
+### Changed
+
+- A text finds its fonts as a browser shapes a text of a font family: the chain is gone through in order and every font takes the characters that it shows of those still open, a character with the marks behind it being one piece, so that such a character never splits over two fonts. Before, every normalised character went to the first font that had it
+- A font's layout is read for the script of the text: the script of every character comes from the Unicode Character Database, a text in several scripts is shaped script by script, and each takes the script of the font that fits its tag, with `DFLT`, `dflt` and `latn` standing in. Before, the default language systems of all scripts of a font were merged and applied to every text
+- The features a shaper applies by default are complete: `rvrn` acts before all others, and `locl`, `mark`, `mkmk`, `abvm`, `blwm`, `curs`, `ltra` and `ltrm` join the ones that were already on; the features that place marks and `curs` change nothing in a line of a PDF
+- A `kern` table of a font stands in for `GPOS` kerning only when no positioning feature of the language system of the text kerns, not when another language system of the font does
+- Shaping is several times faster with the same results: a lookup is tried at the glyphs it starts with, those in the coverage of its subtables; the place of a glyph in a coverage table and its class in a class definition are found once and kept; a ligature set is read for the ligatures that go on with the glyph behind the ligand; and the writer encodes a run once where it asked for the same run in four passes. Inter, whose layout has 90 substitution and 10 positioning lookups, is shaped about thirteen times faster: 5,760 characters take 52 ms instead of 699 ms on one core of PHP 8.5, and a document of six pages of it is laid out and written in 0.9 s instead of 3.5 s
+
+### Fixed
+
+- A context of the third format, in `GSUB` and in `GPOS`, read its lookup records from the place of its coverage offsets. The format states the count of its records behind the count of its glyphs, then the coverage offsets, and the records behind them. Such a context did nothing, as Inter's `A` with an enclosing square or a diamond behind it, which the font shows as a character of its own
+
 ## [0.1.0-alpha2] - 2026-12-16
 
 ### Changed

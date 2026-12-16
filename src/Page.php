@@ -65,7 +65,9 @@ final class Page
      *
      * The text position and font size are expressed in PDF points. Embedded TrueType fonts, RGB text color,
      * character spacing, underline and strikethrough can be selected through {@see TextOptions}. Characters
-     * that the selected font does not cover are taken from the fallback fonts registered on the document.
+     * that the selected font does not cover are taken from the fallback fonts of the options and then from
+     * those registered on the document. The language of the text and the OpenType features it asks for shape
+     * it as they do when measuring.
      *
      * @throws ValidationException
      * @throws UnsupportedTextException
@@ -87,7 +89,7 @@ final class Page
         }
 
         $this->operations[] = new DrawTextOperation(
-            new TextRun($text, $font?->reference() ?? FontReference::helvetica()),
+            new TextRun($text, $font?->reference() ?? FontReference::helvetica(), $options?->language() ?? '', $options?->features() ?? [], $this->fallbackFontReferences($options)),
             $x,
             $y,
             $fontSize,
@@ -520,6 +522,29 @@ final class Page
     {
         $this->operations = $operations;
         $this->links = $links;
+    }
+
+    /**
+     * The fallback fonts of text options as references. They must belong to the document of the page, as the
+     * font of the text must.
+     *
+     * @return list<FontReference>
+     *
+     * @throws ValidationException
+     */
+    private function fallbackFontReferences(?TextOptions $options): array
+    {
+        $references = [];
+
+        foreach ($options?->fallbackFonts() ?? [] as $fallbackFont) {
+            if ($this->documentContextId !== null && $fallbackFont->documentContextId() !== $this->documentContextId) {
+                throw new ValidationException('The provided font was registered on a different document.');
+            }
+
+            $references[] = $fallbackFont->reference();
+        }
+
+        return $references;
     }
 
     private function assertCompatibleFont(?Font $font): void

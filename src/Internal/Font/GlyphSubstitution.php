@@ -6,14 +6,27 @@ namespace Kalle\Pdf\Internal\Font;
 
 use Kalle\Pdf\Exception\InvalidFontException;
 
+use function in_array;
+
 /**
  * Applies the lookups of a GSUB table, which replace glyphs with other glyphs: alternates, decompositions
  * and ligatures, directly or when a context matches.
  */
 final class GlyphSubstitution
 {
+    /** The lookup type of the extension, which points at the subtable of another type. */
+    private const int EXTENSION_TYPE = 7;
+    private const int CONTEXT_TYPE = 5;
+    private const int CHAIN_CONTEXT_TYPE = 6;
+
     /** @var array<int, true> */
     private array $disabledLookups = [];
+    /** @var array<int, array<int, true>> the glyphs a coverage table holds, by its offset */
+    private array $coverages = [];
+    /** @var array<int, array<int, true>> the glyphs a lookup starts with, by its index */
+    private array $covered = [];
+    /** @var array<int, array<int, array<int, int>>> the ligatures of one ligature set by the glyph behind their first one, −1 for those that name none, each by its place in the set */
+    private array $ligaturesByComponent = [];
 
     private function __construct(
         private readonly OpenTypeReader $reader,
@@ -43,6 +56,45 @@ final class GlyphSubstitution
     public function disable(int $lookupIndex): void
     {
         $this->disabledLookups[$lookupIndex] = true;
+    }
+
+    /**
+     * Whether a glyph of a run is one a lookup starts with: a lookup that starts with none of the glyphs of a
+     * run changes nothing in it.
+     *
+     * @param array<int, true> $glyphs the glyphs of the run
+     */
+    public function touches(array $glyphs, int $lookupIndex): bool
+    {
+        return array_intersect_key($this->covered($lookupIndex), $glyphs) !== [];
+    }
+
+    /**
+     * The glyphs a lookup starts with: those in the coverage of a subtable of it. At any other glyph the lookup
+     * is not tried.
+     *
+     * @return array<int, true>
+     */
+    public function covered(int $lookupIndex): array
+    {
+        if (!isset($this->covered[$lookupIndex])) {
+            $lookup = $this->table->lookup($lookupIndex);
+            $covered = [];
+
+            foreach ($lookup['subtables'] as $subtable) {
+                [$type, $offset] = $this->table->subtable($lookup['type'], $subtable, self::EXTENSION_TYPE);
+                $format = $this->reader->uint16($offset);
+                // A context of the third format states its first coverage offset behind its three counts and the coverage offsets of the backtracking glyphs.
+                $coverage = $offset + (3 === $format && in_array($type, [self::CONTEXT_TYPE, self::CHAIN_CONTEXT_TYPE], true)
+                    ? 6 + (self::CHAIN_CONTEXT_TYPE === $type ? 2 * $this->reader->uint16($offset + 2) : 0)
+                    : 2);
+                $covered += $this->coverages[$coverage] ??= CoverageTable::set($this->reader, $offset + $this->reader->uint16($coverage));
+            }
+
+            $this->covered[$lookupIndex] = $covered;
+        }
+
+        return $this->covered[$lookupIndex];
     }
 
     /**
@@ -95,7 +147,7 @@ final class GlyphSubstitution
     {
         $reader = $this->reader;
         $glyph = $run->glyphAt($index);
-        $coverageIndex = CoverageTable::indexOf($reader, $subtable + $reader->uint16($subtable + 2), $glyph);
+        $coverageIndex = $this->table->coverageIndex($subtable + $reader->uint16($subtable + 2), $glyph);
 
         if ($coverageIndex === null) {
             return 0;
@@ -127,11 +179,7 @@ final class GlyphSubstitution
     private function substituteMultiple(GlyphRun $run, int $subtable, int $index): int
     {
         $reader = $this->reader;
-        $coverageIndex = CoverageTable::indexOf(
-            $reader,
-            $subtable + $reader->uint16($subtable + 2),
-            $run->glyphAt($index)
-        );
+        $coverageIndex = $this->table->coverageIndex($subtable + $reader->uint16($subtable + 2), $run->glyphAt($index));
 
         if ($coverageIndex === null || $coverageIndex >= $reader->uint16($subtable + 4)) {
             return 0;
@@ -181,11 +229,7 @@ final class GlyphSubstitution
     private function substituteAlternate(GlyphRun $run, int $subtable, int $index): int
     {
         $reader = $this->reader;
-        $coverageIndex = CoverageTable::indexOf(
-            $reader,
-            $subtable + $reader->uint16($subtable + 2),
-            $run->glyphAt($index)
-        );
+        $coverageIndex = $this->table->coverageIndex($subtable + $reader->uint16($subtable + 2), $run->glyphAt($index));
 
         if ($coverageIndex === null || $coverageIndex >= $reader->uint16($subtable + 4)) {
             return 0;
@@ -216,11 +260,7 @@ final class GlyphSubstitution
     private function substituteLigature(GlyphRun $run, int $subtable, int $index): int
     {
         $reader = $this->reader;
-        $coverageIndex = CoverageTable::indexOf(
-            $reader,
-            $subtable + $reader->uint16($subtable + 2),
-            $run->glyphAt($index)
-        );
+        $coverageIndex = $this->table->coverageIndex($subtable + $reader->uint16($subtable + 2), $run->glyphAt($index));
 
         if ($coverageIndex === null || $coverageIndex >= $reader->uint16($subtable + 4)) {
             return 0;
@@ -232,13 +272,15 @@ final class GlyphSubstitution
             return 0;
         }
 
-        $ligatureSet = $subtable + $ligatureSetOffset;
-        $ligatureCount = $reader->uint16($ligatureSet);
+        // Every ligature of the set goes on with a glyph behind the first one; only those that go on with
+        // the glyph behind this one are read.
+        $second = $run->next($index);
 
-        $reader->assertRoom($ligatureSet + 2, $ligatureCount * 2);
+        if ($second === null) {
+            return 0;
+        }
 
-        for ($position = 0; $position < $ligatureCount; $position++) {
-            $ligature = $ligatureSet + $reader->uint16($ligatureSet + 2 + ($position * 2));
+        foreach ($this->ligaturesAfter($subtable + $ligatureSetOffset, $run->glyphAt($second)) as $ligature) {
             $ligatureGlyph = $reader->uint16($ligature);
             $componentCount = $reader->uint16($ligature + 2);
 
@@ -286,6 +328,47 @@ final class GlyphSubstitution
         }
 
         return 0;
+    }
+
+    /**
+     * The ligatures of a ligature set that go on with a given glyph behind their first one, in the order of
+     * the table. A ligature that names no glyph behind its first one goes with any.
+     *
+     * @return array<int, int> the offsets of the ligatures, by their place in the set
+     */
+    private function ligaturesAfter(int $ligatureSet, int $second): array
+    {
+        if (!isset($this->ligaturesByComponent[$ligatureSet])) {
+            $reader = $this->reader;
+            $ligatureCount = $reader->uint16($ligatureSet);
+
+            $reader->assertRoom($ligatureSet + 2, $ligatureCount * 2);
+
+            $index = [];
+
+            for ($position = 0; $position < $ligatureCount; $position++) {
+                $ligature = $ligatureSet + $reader->uint16($ligatureSet + 2 + ($position * 2));
+                $componentCount = $reader->uint16($ligature + 2);
+                // The place in the table tells ligatures that go with any apart from those that go on with a glyph.
+                $index[$componentCount > 1 ? $reader->uint16($ligature + 4) : -1][$position] = $ligature;
+            }
+
+            $this->ligaturesByComponent[$ligatureSet] = $index;
+        }
+
+        $index = $this->ligaturesByComponent[$ligatureSet];
+        $behind = $index[$second] ?? [];
+
+        if (!isset($index[-1])) {
+            return $behind;
+        }
+
+        // Both lists are in the order of the table, which the places keep when they come together.
+        $candidates = $index[-1] + $behind;
+
+        ksort($candidates);
+
+        return $candidates;
     }
 
     /**
@@ -400,11 +483,7 @@ final class GlyphSubstitution
     private function substituteReverseChain(GlyphRun $run, int $subtable, int $index): int
     {
         $reader = $this->reader;
-        $coverageIndex = CoverageTable::indexOf(
-            $reader,
-            $subtable + $reader->uint16($subtable + 2),
-            $run->glyphAt($index)
-        );
+        $coverageIndex = $this->table->coverageIndex($subtable + $reader->uint16($subtable + 2), $run->glyphAt($index));
 
         if ($coverageIndex === null) {
             return 0;
@@ -425,7 +504,7 @@ final class GlyphSubstitution
             $position = $run->previous($position);
 
             if ($position === null
-                || CoverageTable::indexOf($reader, $subtable + $reader->uint16($subtable + 6 + ($backtrack * 2)), $run->glyphAt($position)) === null
+                || $this->table->coverageIndex($subtable + $reader->uint16($subtable + 6 + ($backtrack * 2)), $run->glyphAt($position)) === null
             ) {
                 return 0;
             }
@@ -437,11 +516,7 @@ final class GlyphSubstitution
             $position = $run->next($position);
 
             if ($position === null
-                || CoverageTable::indexOf(
-                    $reader,
-                    $subtable + $reader->uint16($subtable + 6 + ($backtrackCount * 2) + 2 + ($lookahead * 2)),
-                    $run->glyphAt($position)
-                ) === null
+                || $this->table->coverageIndex($subtable + $reader->uint16($subtable + 6 + ($backtrackCount * 2) + 2 + ($lookahead * 2)), $run->glyphAt($position)) === null
             ) {
                 return 0;
             }

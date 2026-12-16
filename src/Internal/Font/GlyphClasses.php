@@ -19,6 +19,10 @@ final class GlyphClasses
 
     /** @var array<int, int> */
     private array $classesById = [];
+    /** @var array<int, int> */
+    private array $markAttachmentClassesById = [];
+    /** @var array<int, array<int, bool>> whether a glyph lies in a mark filtering set, by set and glyph */
+    private array $markFilteringSets = [];
 
     private function __construct(
         private readonly ?OpenTypeReader $reader,
@@ -86,7 +90,11 @@ final class GlyphClasses
             return 0;
         }
 
-        return ClassDefinitionTable::classOf($this->reader, $this->markAttachmentClassDefinitionOffset, $glyphId);
+        return $this->markAttachmentClassesById[$glyphId] ??= ClassDefinitionTable::classOf(
+            $this->reader,
+            $this->markAttachmentClassDefinitionOffset,
+            $glyphId
+        );
     }
 
     public function inMarkFilteringSet(int $setIndex, int $glyphId): bool
@@ -107,6 +115,6 @@ final class GlyphClasses
             return false;
         }
 
-        return CoverageTable::indexOf($this->reader, $coverage, $glyphId) !== null;
+        return $this->markFilteringSets[$setIndex][$glyphId] ??= CoverageTable::indexOf($this->reader, $coverage, $glyphId) !== null;
     }
 }

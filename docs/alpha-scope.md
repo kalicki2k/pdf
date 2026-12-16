@@ -9,14 +9,16 @@ This document describes the current release scope without roadmap promises.
 - Explicit `PageSize` values with A4 as the default
 - Explicit page insertion, same-document page duplication, same-library document import/append/extract, external PDF append, page reordering and safe single-page deletion through typed helpers
 - Fixed-position text via `Page::drawText()`
-- Embedded TrueType fonts via `Document::registerFont()` and `TextOptions::withFont()`
+- Embedded TrueType fonts via `Document::registerFont()`, with the characters a file shows as ranges of code points where a family brings a file per character set, and `TextOptions::withFont()`
 - UTF-8 text input for embedded TrueType fonts via Unicode codepoint-to-glyph mapping, including code points beyond the BMP
 - Ligatures, kerning and the other default substitutions and horizontal adjustments of a font, read from its `GSUB`, `GPOS` and legacy `kern` tables in plain PHP
+- The script of a text taken from its characters, each script shaped with its own script of the font; the language of a text as a BCP 47 tag and the OpenType features it asks for through `TextOptions`, for fixed text and for measurement
 - Normalisation of text the way a shaping engine does it: characters a font lacks by their parts, decomposed input as composed glyphs, syllables of Hangul from their jamo, and default-ignorable characters such as the soft hyphen without a glyph
-- Ordered fallback fonts via `Document::registerFallbackFont()`; every character the selected font lacks is taken from the first fallback font that has it
+- Ordered fallback fonts via `Document::registerFallbackFont()` and, for a text alone, `TextOptions::andFallbackFonts()`; every character, with the marks behind it as one piece, is taken from the first font of the chain that shows it
 - Underline, strikethrough and character spacing via `TextOptions` and `TextBlockOptions`
 - Vertical font metrics via `Document::fontMetrics()`: the line metrics a font asks for by its `USE_TYPO_METRICS` flag, otherwise those of its `hhea` table, and all three sets it carries readable as `LineMetrics`
 - Text width measurement via `Document::measureTextWidth()`
+- The positions of the characters of a text via `Document::measureTextPositions()`, for consumers that lay a text out themselves
 - Automatic `/ToUnicode` CMaps for the current supported Helvetica and embedded-TrueType text paths
 - Automatic glyph-usage-based subsetting for embedded TrueType fonts
 - Fixed-width wrapped text blocks via `Page::drawTextBlock()` with left, center and right alignment
@@ -74,7 +76,9 @@ This document describes the current release scope without roadmap promises.
 - Embedded TrueType text accepts UTF-8 input only when the selected font or one of the fallback fonts has a glyph for a character or for the parts it is made of.
 - Embedded TrueType fonts are subset automatically from the actual glyph usage of the current document; built-in Helvetica is unchanged.
 - Text measurement shapes text the way rendering does and adds character spacing between characters only.
-- Of a font's layout tables only the default language system of every script is read; `locl`, the lookups that attach marks and `curs` are not applied.
+- Of a font's layout tables the language system of the script of the text is read for the language of the text; the lookups that attach marks and `curs` move nothing, as a line of a PDF leaves the marks to the glyph outlines, and a glyph a font classes as a mark keeps the advance of its width table.
+- A text in several scripts is shaped script by script without kerning between two scripts; a script-specific shaping such as Indic or the joining forms of Arabic does not take place.
+- Text blocks, tables, page numbers and TOC entries take the default forms of a font and the fallback fonts of the document; `andLanguage()`, `andOpenTypeFeatures()` and `andFallbackFonts()` act on fixed text and on measurement only.
 - A lookup that names data beyond the font is ignored, and one the font states wrongly is dropped while its glyphs stay as they were.
 - Default-ignorable characters show no glyph and are missing from text copied out of the PDF.
 - Character spacing must be a finite number of PDF points.

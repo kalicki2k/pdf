@@ -570,16 +570,17 @@ final class OpenTypeLayoutFixture
     }
 
     /**
-     * A GSUB or GPOS table with one script, `DFLT`, whose default language lists the given features.
-     * Lookup indices are handed out in the order in which the features first name a lookup. The table is
-     * returned with the index of every lookup, for rules that apply other lookups.
+     * A GSUB or GPOS table with the scripts of {@see $scripts}; without them it has one script, `DFLT`, whose
+     * default language lists the given features. Lookup indices are handed out in the order in which the features
+     * first name a lookup. The table is returned with the index of every lookup, for rules that apply other lookups.
      *
-     * @param array<string, array<string, array{type:int, subtables:list<string>, flag?:int, markFilteringSet?:int}>> $features tag => named lookups
+     * @param array<string, array<string, array{type:int, subtables:list<string>, flag?:int, markFilteringSet?:int}>> $features tag => named lookups; a key `tag:name` tells features of one tag apart, and the scripts name them by that key
+     * @param null|array<string, array{features?:list<string>, required?:null|string, languages?:array<string, array{features?:list<string>, required?:null|string}>}> $scripts scripts by tag with the features and the required feature of their default language, which they lack without both, and their other language systems by tag
      * @param array<string, array{type:int, subtables:list<string>, flag?:int, markFilteringSet?:int}> $unreferenced lookups that only contextual rules apply, so no feature names them
      *
      * @return array{table:string, lookupIndices:array<string,int>}
      */
-    public static function layoutTable(array $features, ?string $requiredFeature = null, array $unreferenced = []): array
+    public static function layoutTable(array $features, ?string $requiredFeature = null, array $unreferenced = [], ?array $scripts = null): array
     {
         $lookups = [];
         $lookupIndices = [];
@@ -595,22 +596,46 @@ final class OpenTypeLayoutFixture
             }
         }
 
-        $featureTags = array_keys($features);
-        $requiredFeatureIndex = $requiredFeature === null ? 0xFFFF : array_search($requiredFeature, $featureTags, true);
+        $featureKeys = array_keys($features);
+        $tagOf = static fn (string $key): string => strstr($key, ':', true) ?: $key;
+        $scripts ??= ['DFLT' => ['features' => $featureKeys, 'required' => $requiredFeature]];
 
-        $scriptList = pack('n', 1) . 'DFLT' . pack('n', 8);
-        $scriptList .= pack('n2', 4, 0);
-        $scriptList .= pack('n2', 0, $requiredFeatureIndex);
-        $scriptList .= pack('n', count($featureTags)) . self::uint16s(range(0, count($featureTags) - 1));
+        $scriptRecords = pack('n', count($scripts));
+        $scriptTables = '';
+        $scriptOffset = 2 + (6 * count($scripts));
 
-        $featureList = pack('n', count($featureTags));
-        $offset = 2 + (count($featureTags) * 6);
+        foreach ($scripts as $tag => $script) {
+            $languages = $script['languages'] ?? [];
+            $hasDefault = isset($script['features']) || isset($script['required']);
+            $headerSize = 4 + (6 * count($languages));
+            $default = $hasDefault ? self::languageSystem($script['required'] ?? null, $script['features'] ?? [], $featureKeys) : '';
+            $languageOffset = $headerSize + strlen($default);
+            $languageRecords = '';
+            $languageTables = '';
+
+            foreach ($languages as $languageTag => $language) {
+                $table = self::languageSystem($language['required'] ?? null, $language['features'] ?? [], $featureKeys);
+                $languageRecords .= $languageTag . pack('n', $languageOffset);
+                $languageTables .= $table;
+                $languageOffset += strlen($table);
+            }
+
+            $scriptTable = pack('n2', $hasDefault ? $headerSize : 0, count($languages)) . $languageRecords . $default . $languageTables;
+            $scriptRecords .= $tag . pack('n', $scriptOffset);
+            $scriptTables .= $scriptTable;
+            $scriptOffset += strlen($scriptTable);
+        }
+
+        $scriptList = $scriptRecords . $scriptTables;
+
+        $featureList = pack('n', count($featureKeys));
+        $offset = 2 + (count($featureKeys) * 6);
         $bodies = '';
 
-        foreach ($features as $tag => $namedLookups) {
+        foreach ($features as $key => $namedLookups) {
             $body = pack('n2', 0, count($namedLookups))
                 . self::uint16s(array_map(static fn (string $name): int => $lookupIndices[$name], array_keys($namedLookups)));
-            $featureList .= $tag . pack('n', $offset);
+            $featureList .= $tagOf($key) . pack('n', $offset);
             $bodies .= $body;
             $offset += strlen($body);
         }
@@ -645,6 +670,30 @@ final class OpenTypeLayoutFixture
         $table .= pack('n3', 10, 10 + strlen($scriptList), 10 + strlen($scriptList) + strlen($featureList));
 
         return ['table' => $table . $scriptList . $featureList . $lookupList, 'lookupIndices' => $lookupIndices];
+    }
+
+    /**
+     * A language system table: no lookup order, the feature it requires by its index in the feature list, or
+     * 0xFFFF when it requires none, and the features it lists by their indices.
+     *
+     * @param null|string $required the key of the feature it requires
+     * @param list<string> $tags the keys of the features it lists
+     * @param list<string> $featureKeys the keys of every feature of the table
+     */
+    private static function languageSystem(?string $required, array $tags, array $featureKeys): string
+    {
+        $index = static function (string $key) use ($featureKeys): int {
+            $index = array_search($key, $featureKeys, true);
+
+            if ($index === false) {
+                throw new RuntimeException(sprintf('The language system names the feature %s, which the table does not have.', $key));
+            }
+
+            return $index;
+        };
+
+        return pack('n3', 0, $required === null ? 0xFFFF : $index($required), count($tags))
+            . self::uint16s(array_map($index, $tags));
     }
 
     /**

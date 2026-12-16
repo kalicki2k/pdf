@@ -15,7 +15,6 @@ final class ShapingEnvironment
     private ?GlyphSubstitution $substitution = null;
     private ?GlyphPositioning $positioning = null;
     private ?LegacyKernTable $legacyKern = null;
-    private bool $hasKerningFeature = false;
 
     private function __construct(
         public readonly GlyphClasses $classes,
@@ -51,13 +50,6 @@ final class ShapingEnvironment
         $environment->positioning = $positioning;
         $environment->legacyKern = $legacyKern;
 
-        // A legacy kern table is only a fallback for fonts that have no GPOS kerning.
-        try {
-            $environment->hasKerningFeature = $positioning !== null && $positioning->table()->lookupsOfFeature('kern') !== [];
-        } catch (InvalidFontException) {
-            $environment->hasKerningFeature = false;
-        }
-
         return $environment;
     }
 
@@ -89,9 +81,12 @@ final class ShapingEnvironment
         return $this->positioning;
     }
 
+    /**
+     * The legacy `kern` table, which a layout applies to a text only when the GPOS table kerns it with no feature.
+     */
     public function legacyKern(): ?LegacyKernTable
     {
-        return $this->legacyKern !== null && !$this->hasKerningFeature ? $this->legacyKern : null;
+        return $this->legacyKern;
     }
 
     public function dropSubstitution(): void

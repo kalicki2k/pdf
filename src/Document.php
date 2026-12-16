@@ -22,6 +22,7 @@ use Kalle\Pdf\Internal\ContentFlow\ImageBlockPlacement;
 use Kalle\Pdf\Internal\ContentFlow\ImageBlockSizer;
 use Kalle\Pdf\Internal\Document\DocumentDefinitionBuilder;
 use Kalle\Pdf\Internal\Document\PageMembership;
+use Kalle\Pdf\Internal\Font\CharacterRanges;
 use Kalle\Pdf\Internal\Font\FontAssetStore;
 use Kalle\Pdf\Internal\Image\ImageAssetReference;
 use Kalle\Pdf\Internal\Image\ImageAssetStore;
@@ -438,13 +439,21 @@ final class Document
     /**
      * Register an embedded TrueType font for later text drawing.
      *
+     * A file can be registered with the characters it shows, as the `unicode-range` of a CSS `@font-face` rule
+     * limits a font file, as [from, to] pairs of code points. The font then takes no character outside them,
+     * neither as it is nor decomposed into parts that lie inside them, so the text goes on to the next font
+     * of its chain. The same file under other ranges is another font.
+     *
+     * @param null|array<array-key, mixed> $characterRanges the characters the file shows, as [from, to] pairs; null for every character it has
+     *
      * @throws InvalidFontException
      * @throws UnsupportedFontException
+     * @throws ValidationException
      */
-    public function registerFont(string $path): Font
+    public function registerFont(string $path, ?array $characterRanges = null): Font
     {
         return new Font(
-            FontReference::embedded($this->fontAssets->resolvePath($path)),
+            FontReference::embedded($this->fontAssets->resolvePath($path, self::characterRanges($characterRanges))),
             $this->contextId
         );
     }
@@ -455,18 +464,31 @@ final class Document
      * A character that the selected font does not cover is taken from the first registered fallback font
      * that has it. Registering the same file again keeps its position in the chain.
      *
+     * @param null|array<array-key, mixed> $characterRanges the characters the file shows, as [from, to] pairs, see {@see registerFont()}
+     *
      * @throws InvalidFontException
      * @throws UnsupportedFontException
+     * @throws ValidationException
      */
-    public function registerFallbackFont(string $path): Font
+    public function registerFallbackFont(string $path, ?array $characterRanges = null): Font
     {
-        $reference = $this->fontAssets->resolvePath($path);
+        $reference = $this->fontAssets->resolvePath($path, self::characterRanges($characterRanges));
         $this->fontAssets->addFallbackFont($reference);
 
         return new Font(
             FontReference::embedded($reference),
             $this->contextId
         );
+    }
+
+    /**
+     * @param array<array-key, mixed> $characterRanges
+     *
+     * @throws ValidationException
+     */
+    private static function characterRanges(?array $characterRanges): ?CharacterRanges
+    {
+        return $characterRanges === null ? null : CharacterRanges::of($characterRanges);
     }
 
     /**
@@ -532,17 +554,88 @@ final class Document
     public function measureTextWidth(string $text, float $fontSize, ?TextOptions $options = null): float
     {
         $this->assertPositiveFinite($fontSize, 'Font size');
+
+        return (new TextMeasurer($this->fontAssets->snapshot()))->measure(
+            $this->textRun($text, $options),
+            $fontSize,
+            $options?->characterSpacing() ?? 0.0
+        );
+    }
+
+    /**
+     * Measure a text once and give the width of every piece of it, for a consumer that lays the text out itself.
+     *
+     * The positions name the start of the text, the place behind every character and its end, and the width
+     * between two of them is that of the piece in between with the kerning and the ligatures at its ends as the
+     * whole text shapes them. So a line broken out of the text is as wide as its part of the text, as it is
+     * with the text blocks of the library. Character spacing lies between the characters of a piece only.
+     *
+     * @throws ValidationException
+     * @throws UnsupportedTextException
+     */
+    public function measureTextPositions(string $text, float $fontSize, ?TextOptions $options = null): TextPositions
+    {
+        $this->assertPositiveFinite($fontSize, 'Font size');
+
+        return (new TextMeasurer($this->fontAssets->snapshot()))->positions(
+            $this->textRun($text, $options),
+            $fontSize,
+            self::characterBoundaries($text),
+            $options?->characterSpacing() ?? 0.0
+        );
+    }
+
+    /**
+     * The text with the fonts of its options, which all belong to this document.
+     *
+     * @throws ValidationException
+     */
+    private function textRun(string $text, ?TextOptions $options): TextRun
+    {
         $font = $options?->font();
+        $fallbackFonts = $options?->fallbackFonts() ?? [];
+
+        foreach ($fallbackFonts as $fallbackFont) {
+            if ($fallbackFont->documentContextId() !== $this->contextId) {
+                throw new ValidationException('The provided font was registered on a different document.');
+            }
+        }
 
         if ($font !== null && $font->documentContextId() !== $this->contextId) {
             throw new ValidationException('The provided font was registered on a different document.');
         }
 
-        return (new TextMeasurer($this->fontAssets->snapshot()))->measure(
-            new TextRun($text, $font?->reference() ?? FontReference::helvetica()),
-            $fontSize,
-            $options?->characterSpacing() ?? 0.0
+        return new TextRun(
+            $text,
+            $font?->reference() ?? FontReference::helvetica(),
+            $options?->language() ?? '',
+            $options?->features() ?? [],
+            array_map(static fn (Font $fallbackFont): FontReference => $fallbackFont->reference(), $fallbackFonts)
         );
+    }
+
+    /**
+     * The byte offset of the start of the text, of the place behind every character and of its end. A byte
+     * that continues a character has its two highest bits set, so a character starts behind every other byte.
+     *
+     * @return list<int>
+     */
+    private static function characterBoundaries(string $text): array
+    {
+        $offsets = [0];
+        $length = strlen($text);
+
+        for ($offset = 1; $offset < $length; ++$offset) {
+            if ((ord($text[$offset]) & 0xC0) !== 0x80) {
+                $offsets[] = $offset;
+            }
+        }
+
+        if ($length > 0) {
+            $offsets[] = $length;
+        }
+
+        return $offsets;
     }
 
     /**
@@ -1531,7 +1624,13 @@ final class Document
             return new DrawTextOperation(
                 new TextRun(
                     $operation->textRun()->text(),
-                    $this->importFontReference($operation->textRun()->font(), $source)
+                    $this->importFontReference($operation->textRun()->font(), $source),
+                    $operation->textRun()->language(),
+                    $operation->textRun()->features(),
+                    array_map(
+                        fn (FontReference $fallbackFont): FontReference => $this->importFontReference($fallbackFont, $source),
+                        $operation->textRun()->fallbackFonts()
+                    )
                 ),
                 $operation->x(),
                 $operation->y(),

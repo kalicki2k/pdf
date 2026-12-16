@@ -18,14 +18,23 @@ final class OpenTypeLayoutTable
 
     private const int FLAG_USE_MARK_FILTERING_SET = 0x0010;
 
-    /** @var null|array<string, list<int>> */
-    private ?array $lookupsByFeature = null;
+    /**
+     * The scripts of the font by tag, each with its language systems by tag at the offset of its table. The default
+     * language system, which has no tag, lies under an empty tag.
+     *
+     * @var null|array<string, array<string, int>>
+     */
+    private ?array $scripts = null;
 
-    /** @var list<int> */
-    private array $requiredLookups = [];
+    /** @var array<string, OpenTypeLanguageSystem> the language systems selected so far, by script and language tags */
+    private array $selections = [];
 
     /** @var array<int, array{type:int, flag:int, markFilteringSet:?int, subtables:list<int>}> */
     private array $lookups = [];
+    /** @var array<int, array<int, int>> for each coverage table, by its offset, the place of the glyphs looked up so far, −1 for a glyph it does not hold */
+    private array $coverageIndexes = [];
+    /** @var array<int, array<int, int>> for each class definition, by its offset, the class of the glyphs looked up so far */
+    private array $classes = [];
 
     public function __construct(
         private readonly OpenTypeReader $reader,
@@ -59,32 +68,19 @@ final class OpenTypeLayoutTable
     }
 
     /**
-     * The lookups of a feature as the font lists them for the default language of its scripts. A lookup
-     * that several scripts name is applied once.
+     * The language system that applies to a text: that of the first of its scripts that the font has, and of the
+     * default scripts DFLT, dflt and latn in that order when it has none of them; in that script, that of the first of
+     * its languages that the script has, and else its default language system. A font that has none for the text
+     * yields a language system without features.
      *
-     * @return list<int>
+     * @param list<string> $scriptTags
+     * @param list<string> $languageTags
      */
-    public function lookupsOfFeature(string $feature): array
+    public function selectLanguageSystem(array $scriptTags, array $languageTags): OpenTypeLanguageSystem
     {
-        if ($this->lookupsByFeature === null) {
-            $this->readScriptList();
-        }
+        $key = implode(',', $scriptTags).'|'.implode(',', $languageTags);
 
-        return $this->lookupsByFeature[$feature] ?? [];
-    }
-
-    /**
-     * The lookups that a script declares as required. A shaper applies them before all other features.
-     *
-     * @return list<int>
-     */
-    public function requiredLookups(): array
-    {
-        if ($this->lookupsByFeature === null) {
-            $this->readScriptList();
-        }
-
-        return $this->requiredLookups;
+        return $this->selections[$key] ??= new OpenTypeLanguageSystem($this, $this->languageSystemOffset($scriptTags, $languageTags));
     }
 
     public function reader(): OpenTypeReader
@@ -93,11 +89,47 @@ final class OpenTypeLayoutTable
     }
 
     /**
+     * The place of a glyph in the coverage table at an offset, or null when the table does not hold it. The
+     * table's data is searched once for a glyph; its place is kept.
+     */
+    public function coverageIndex(int $offset, int $glyphId): ?int
+    {
+        $index = $this->coverageIndexes[$offset][$glyphId] ??= CoverageTable::indexOf($this->reader, $offset, $glyphId) ?? -1;
+
+        return $index < 0 ? null : $index;
+    }
+
+    /**
+     * The class of a glyph in the class definition at an offset. Its data is searched once for a glyph; the
+     * class is kept.
+     */
+    public function classOf(int $offset, int $glyphId): int
+    {
+        return $this->classes[$offset][$glyphId] ??= ClassDefinitionTable::classOf($this->reader, $offset, $glyphId);
+    }
+
+    /**
      * @return array{type:int, flag:int, markFilteringSet:?int, subtables:list<int>}
      */
     public function lookup(int $index): array
     {
         return $this->lookups[$index] ??= $this->readLookup($index);
+    }
+
+    /**
+     * A subtable with the type and the place it has once an extension is followed, which states both of a
+     * subtable of another type.
+     *
+     * @return array{0: int, 1: int}
+     */
+    public function subtable(int $type, int $offset, int $extensionType): array
+    {
+        while ($type === $extensionType) {
+            $type = $this->reader->uint16($offset + 2);
+            $offset += $this->reader->uint32($offset + 4);
+        }
+
+        return [$type, $offset];
     }
 
     /**
@@ -130,72 +162,103 @@ final class OpenTypeLayoutTable
         return null;
     }
 
-    private function readScriptList(): void
+    /**
+     * The offset of the language system for a text, or null when the font has none for it.
+     *
+     * @param list<string> $scriptTags
+     * @param list<string> $languageTags
+     */
+    private function languageSystemOffset(array $scriptTags, array $languageTags): ?int
     {
-        $reader = $this->reader;
-        $scriptList = $this->offset + $reader->uint16($this->offset + 4);
-        $featureList = $this->offset + $reader->uint16($this->offset + 6);
-        $scriptCount = $reader->uint16($scriptList);
-        $featureCount = $reader->uint16($featureList);
+        $this->scripts ??= $this->readScriptList();
+        $script = null;
 
-        $reader->assertRoom($scriptList + 2, $scriptCount * 6);
-        $reader->assertRoom($featureList + 2, $featureCount * 6);
+        foreach ([...$scriptTags, 'DFLT', 'dflt', 'latn'] as $candidate) {
+            if (isset($this->scripts[$candidate])) {
+                $script = $this->scripts[$candidate];
 
-        $lookupsByFeature = [];
-        $requiredLookups = [];
-
-        for ($index = 0; $index < $scriptCount; $index++) {
-            $record = $scriptList + 2 + ($index * 6);
-            $script = $scriptList + $reader->uint16($record + 4);
-            $defaultLanguageSystem = $reader->uint16($script);
-
-            if ($defaultLanguageSystem === 0) {
-                continue;
-            }
-
-            $languageSystem = $script + $defaultLanguageSystem;
-            $requiredFeatureIndex = $reader->uint16($languageSystem + 2);
-            $featureIndexCount = $reader->uint16($languageSystem + 4);
-
-            $reader->assertRoom($languageSystem + 6, $featureIndexCount * 2);
-
-            if ($requiredFeatureIndex < $featureCount) {
-                foreach ($this->lookupIndicesOfFeature($featureList, $requiredFeatureIndex) as $lookupIndex) {
-                    $requiredLookups[$lookupIndex] = true;
-                }
-            }
-
-            for ($position = 0; $position < $featureIndexCount; $position++) {
-                $featureIndex = $reader->uint16($languageSystem + 6 + ($position * 2));
-
-                if ($featureIndex >= $featureCount) {
-                    continue;
-                }
-
-                $tag = $reader->tag($featureList + 2 + ($featureIndex * 6));
-
-                foreach ($this->lookupIndicesOfFeature($featureList, $featureIndex) as $lookupIndex) {
-                    if (in_array($lookupIndex, $lookupsByFeature[$tag] ?? [], true)) {
-                        continue;
-                    }
-
-                    $lookupsByFeature[$tag][] = $lookupIndex;
-                }
+                break;
             }
         }
 
-        ksort($requiredLookups);
+        if ($script === null) {
+            return null;
+        }
 
-        $this->lookupsByFeature = $lookupsByFeature;
-        $this->requiredLookups = array_keys($requiredLookups);
+        // A language system tagged dflt takes the place of the default one when a script lacks that.
+        foreach ([...$languageTags, 'dflt', ''] as $candidate) {
+            if (isset($script[$candidate])) {
+                return $script[$candidate];
+            }
+        }
+
+        return null;
     }
 
     /**
-     * @return list<int>
+     * @return array<string, array<string, int>>
      */
-    private function lookupIndicesOfFeature(int $featureList, int $featureIndex): array
+    private function readScriptList(): array
     {
         $reader = $this->reader;
+        $scriptList = $this->offset + $reader->uint16($this->offset + 4);
+        $scriptCount = $reader->uint16($scriptList);
+
+        $reader->assertRoom($scriptList + 2, $scriptCount * 6);
+
+        $scripts = [];
+
+        for ($index = 0; $index < $scriptCount; $index++) {
+            $record = $scriptList + 2 + ($index * 6);
+            $tag = $reader->tag($record);
+            $script = $scriptList + $reader->uint16($record + 4);
+            $defaultOffset = $reader->uint16($script);
+            $languageSystemCount = $reader->uint16($script + 2);
+
+            $reader->assertRoom($script + 4, $languageSystemCount * 6);
+
+            $languageSystems = $defaultOffset === 0 ? [] : ['' => $script + $defaultOffset];
+
+            for ($position = 0; $position < $languageSystemCount; $position++) {
+                $record = $script + 4 + ($position * 6);
+                $languageTag = $reader->tag($record);
+                $offset = $reader->uint16($record + 4);
+
+                if ($offset !== 0) {
+                    $languageSystems[$languageTag] ??= $script + $offset;
+                }
+            }
+
+            $scripts[$tag] ??= $languageSystems;
+        }
+
+        return $scripts;
+    }
+
+    /**
+     * The tag of the feature at a position of the feature list, or null when the list has no such position.
+     */
+    public function featureTag(int $featureIndex): ?string
+    {
+        $reader = $this->reader;
+        $featureList = $this->offset + $reader->uint16($this->offset + 6);
+
+        if ($featureIndex >= $reader->uint16($featureList)) {
+            return null;
+        }
+
+        return $reader->tag($featureList + 2 + ($featureIndex * 6));
+    }
+
+    /**
+     * The lookups that the feature at a position of the feature list names.
+     *
+     * @return list<int>
+     */
+    public function lookupsOfFeatureIndex(int $featureIndex): array
+    {
+        $reader = $this->reader;
+        $featureList = $this->offset + $reader->uint16($this->offset + 6);
         $feature = $featureList + $reader->uint16($featureList + 2 + ($featureIndex * 6) + 4);
         $count = $reader->uint16($feature + 2);
 
@@ -256,11 +319,7 @@ final class OpenTypeLayoutTable
     private function glyphRules(int $subtable, bool $chained, GlyphRun $run, int $index): ?array
     {
         $reader = $this->reader;
-        $coverageIndex = CoverageTable::indexOf(
-            $reader,
-            $subtable + $reader->uint16($subtable + 2),
-            $run->glyphAt($index)
-        );
+        $coverageIndex = $this->coverageIndex($subtable + $reader->uint16($subtable + 2), $run->glyphAt($index));
 
         if ($coverageIndex === null || $coverageIndex >= $reader->uint16($subtable + 4)) {
             return null;
@@ -298,7 +357,7 @@ final class OpenTypeLayoutTable
         $reader = $this->reader;
         $glyph = $run->glyphAt($index);
 
-        if (CoverageTable::indexOf($reader, $subtable + $reader->uint16($subtable + 2), $glyph) === null) {
+        if ($this->coverageIndex($subtable + $reader->uint16($subtable + 2), $glyph) === null) {
             return null;
         }
 
@@ -316,7 +375,7 @@ final class OpenTypeLayoutTable
             $ruleSetOffsets = $subtable + 8;
         }
 
-        $class = ClassDefinitionTable::classOf($reader, $classes[1], $glyph);
+        $class = $this->classOf($classes[1], $glyph);
 
         if ($class >= $ruleSetCount) {
             return null;
@@ -365,6 +424,7 @@ final class OpenTypeLayoutTable
             $recordCount = $reader->uint16($cursor);
             $recordOffset = $cursor + 2;
         } else {
+            // The count of the lookup records stands behind the count of the glyphs; their coverage offsets follow, and the records come behind them.
             $backtrackCount = 0;
             $lookaheadCount = 0;
             $inputCount = $reader->uint16($subtable + 2);
@@ -376,7 +436,7 @@ final class OpenTypeLayoutTable
         }
 
         if ($inputCount === 0
-            || CoverageTable::indexOf($reader, $subtable + $reader->uint16($inputOffsets), $run->glyphAt($index)) === null
+            || $this->coverageIndex($subtable + $reader->uint16($inputOffsets), $run->glyphAt($index)) === null
         ) {
             return null;
         }
@@ -556,12 +616,8 @@ final class OpenTypeLayoutTable
     {
         return match ($candidate['kind']) {
             self::MATCH_GLYPH => $expected === $glyphId,
-            self::MATCH_CLASS => ClassDefinitionTable::classOf(
-                $this->reader,
-                $candidate['classes'][$sequence],
-                $glyphId
-            ) === $expected,
-            default => CoverageTable::indexOf($this->reader, $expected, $glyphId) !== null,
+            self::MATCH_CLASS => $this->classOf($candidate['classes'][$sequence], $glyphId) === $expected,
+            default => $this->coverageIndex($expected, $glyphId) !== null,
         };
     }
 }

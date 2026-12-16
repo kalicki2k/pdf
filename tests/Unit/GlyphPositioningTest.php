@@ -8,6 +8,9 @@ use Kalle\Pdf\Tests\Support\OpenTypeLayoutFixture as Layout;
 use Kalle\Pdf\Tests\Support\TestFont as Font;
 use PHPUnit\Framework\TestCase;
 
+use function pack;
+use function strlen;
+
 final class GlyphPositioningTest extends TestCase
 {
     /** The flag of a lookup that leaves marks out. */
@@ -133,6 +136,18 @@ final class GlyphPositioningTest extends TestCase
         $tables = ['GPOS' => Font::positioning(['kern' => ['rule' => ['type' => 7, 'subtables' => [$rule]]]], null, $narrow)];
 
         self::assertSame([[Font::D, -25.0, 0.0], [Font::A, -25.0, 0.0]], Font::adjustments($tables, 'DA'));
+
+        // Format 3 again, with its subtable written by hand as the specification lays it out and not by the builder
+        // of the fixtures: the format, the count of the glyphs, the count of the records, the coverage offsets of
+        // the glyphs, the records, then the coverage tables.
+        $behind = Layout::coverage([Font::D]);
+        $next = Layout::coverage([Font::A]);
+        $start = 18;
+        $subtable = pack('n3', 3, 2, 2) . pack('n2', $start, $start + strlen($behind)) . pack('n2n2', 0, 1, 1, 1) . $behind . $next;
+        $tables = ['GPOS' => Font::positioning(['kern' => ['rule' => ['type' => 7, 'subtables' => [$subtable]]]], null, $narrow)];
+
+        self::assertSame([[Font::D, -25.0, 0.0], [Font::A, -25.0, 0.0]], Font::adjustments($tables, 'DA'));
+        self::assertSame([[Font::D, 0.0, 0.0], [Font::B, 0.0, 0.0]], Font::adjustments($tables, 'DB'));
     }
 
     public function testAChainedContextAppliesAdjustments(): void

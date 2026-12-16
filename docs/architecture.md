@@ -9,7 +9,7 @@ The public API stays intentionally small:
 - `Kalle\Pdf\Anchor`
 - `Kalle\Pdf\PageSize`
 - `Kalle\Pdf\PageTemplate`
-- small value objects such as `Color`, `FontMetrics`, `LineMetrics`, `LineStyle`, `RectangleStyle`, `TextOptions`, `TextBlockOptions`, `FlowRegion`, `TextFlowPlan`, `TextBlockContinuation`, `TextBlockFragmentResult`, `TextFlowResult`, `PageSelection`, `PageNumberRegion`, `PageNumberOptions`, `PageNumberResult`, `LinkRect`, `LinkTarget`, `OutlineItem`, `TableOfContentsOptions`, `TableOfContentsContinuation`, `TableOfContentsResult`, `TableOfContentsPagePlan`, `TableOfContentsInsertionResult`, `Table`, `TableColumn`, `TableRow`, `TableCell`, `TableOptions`, `TableResult`, `TableContinuation`, `TableFragmentResult`, `TableFlowPlan`, `TableFlowResult`, `ContentSequence`, `ContentFlowPlan`, `ContentFlowResult`, `TextContentBlock`, `ImageContentBlock`, `ImageBlockOptions`, `TableContentBlock`, `SpacerBlock`, `DocumentAppendResult` and `PdfAppendResult`
+- small value objects such as `Color`, `FontMetrics`, `LineMetrics`, `TextPositions`, `LineStyle`, `RectangleStyle`, `TextOptions`, `TextBlockOptions`, `FlowRegion`, `TextFlowPlan`, `TextBlockContinuation`, `TextBlockFragmentResult`, `TextFlowResult`, `PageSelection`, `PageNumberRegion`, `PageNumberOptions`, `PageNumberResult`, `LinkRect`, `LinkTarget`, `OutlineItem`, `TableOfContentsOptions`, `TableOfContentsContinuation`, `TableOfContentsResult`, `TableOfContentsPagePlan`, `TableOfContentsInsertionResult`, `Table`, `TableColumn`, `TableRow`, `TableCell`, `TableOptions`, `TableResult`, `TableContinuation`, `TableFragmentResult`, `TableFlowPlan`, `TableFlowResult`, `ContentSequence`, `ContentFlowPlan`, `ContentFlowResult`, `TextContentBlock`, `ImageContentBlock`, `ImageBlockOptions`, `TableContentBlock`, `SpacerBlock`, `DocumentAppendResult` and `PdfAppendResult`
 
 `Document` manages page creation, page order and basic document metadata, `Page` owns page size and records content operations, and `PageSize` models width and height explicitly as a value object. PDF serialization stays entirely outside the public API classes.
 
@@ -86,6 +86,8 @@ Embedded font assets live separately under `Kalle\Pdf\Internal\Font`:
 - `TrueTypeSubsetBuilder` derives writer-local subset font programs from the actual embedded-font glyph usage of the current document
 - `OpenTypeReader` reads the tables, records and offsets of a font by the OpenType specification
 - `OpenTypeLayoutTable` reads the script, feature and lookup lists that `GSUB` and `GPOS` share, and matches contextual rules; `CoverageTable` and `ClassDefinitionTable` read the two structures those rules are built on
+- `OpenTypeLanguageSystem` is the language system a text gets its features through, the one `OpenTypeLayoutTable` selects for the tags of the script and the language of the text
+- `OpenTypeTags` gives the script tags of a Unicode script and the language system tags of a BCP 47 language tag, from the table `OpenTypeLanguageTags`
 - `GlyphSubstitution` applies the lookups of `GSUB`, `GlyphPositioning` those of `GPOS` that adjust a glyph horizontally, and `LegacyKernTable` the `kern` table of a font without `GPOS` kerning
 - `GlyphClasses` reads the glyph classes of `GDEF`, which the lookup flags rely on
 - `ShapingEnvironment` holds what a font carries for shaping and drops a table that cannot be read
@@ -116,8 +118,9 @@ Text measurement now sits beside rendering rather than inside it:
 - `TextEncoder` is the validation and PDF-encoding boundary and splits a run into consecutive single-font segments
 - built-in Helvetica stays on the existing WinAnsi byte path
 - embedded TrueType fonts map UTF-8 code points to glyph ids, through `cmap` format 12 where a font provides it, and emit two-byte hex text strings for the PDF content stream
-- a run is first encoded for its own font alone; only when a character needs another font is it resolved per character against the fallback chain
-- `Document::registerFallbackFont()` appends to the ordered fallback chain kept in `FontAssetStore`; a character the selected font lacks is encoded for the first chain font that has it, so measurement, resource planning, subsetting, `/ToUnicode` and rendering share one segmentation
+- a run is first encoded for its own font alone; only when a character needs another font is it resolved piece by piece against the chain of the fallback fonts of the text and of the document. Every font in turn takes the pieces it shows, a character with the marks behind it being one piece, as a browser shapes a text of a font family
+- `Document::registerFallbackFont()` appends to the ordered fallback chain kept in `FontAssetStore`, and `TextOptions::andFallbackFonts()` gives a text its own fonts ahead of it; a character the selected font lacks is encoded for the first chain font that has it, so measurement, resource planning, subsetting, `/ToUnicode` and rendering share one segmentation
+- `Document::registerFont()` takes the characters a file shows as `CharacterRanges`; the reader leaves the glyphs of the other characters out of the asset, so that a font takes no character outside its ranges neither as it is nor as its parts, and the asset key names the ranges
 - `PageResourcePlanner` registers a font resource per segment, so a selected font whose characters all came from fallback fonts does not become a page resource
 - `PdfWriter` collects embedded-font glyph usage first, builds deterministic writer-local subset assets, and then re-encodes text against those subset glyph ids for rendering and `/ToUnicode`
 - `ToUnicodeCMapBuilder` derives PDF `/ToUnicode` CMaps from the actual encoded font-code usage collected during writing
@@ -130,9 +133,13 @@ Text measurement now sits beside rendering rather than inside it:
 Shaping sits inside that boundary and works on the tables of a font alone:
 
 - `UnicodeNormalization` holds the canonical decompositions, the compositions and the combining classes of one Unicode version, the ranges of the jamo and syllables of Hangul and of the default-ignorable characters; `tools/generate-unicode-normalization.php` writes the class from the files of the Unicode Character Database
+- `UnicodeScript` holds the script of every character of the same Unicode version by its ISO 15924 code, which `tools/generate-unicode-script.php` writes from `Scripts.txt`; `resolve()` gives the script of every character of a text as a layout segments it, with characters that belong to no script of their own taking that of their neighbours
 - `FontShaper::characters()` normalises the code points of a segment for its font: it forms the syllables of Hangul, shows a character by the parts it is made of when the font lacks it, orders marks by their combining class, composes a base with the marks behind it when the font has the composed character, and leaves default-ignorable characters out
-- `FontShaper::shape()` maps the characters to glyphs, applies the lookups of the default language systems of all scripts in the order of their indices, substitutions before adjustments, and falls back to the `kern` table when the font has no `kern` feature in `GPOS`; it returns one `ShapedGlyph` per glyph with its advance, its horizontal shift and its kerning in thousandths of the font size, and the code points it stands for
+- `FontShaper::shape()` splits the characters into runs of one script, and for each selects the language system of `GSUB` and of `GPOS` for the tags of the script and of the language, applies the lookups of the required feature and of the features that are on, `rvrn` first and the others after it, every lookup once and in the order of its index, substitutions before adjustments, and falls back to the `kern` table when no positioning feature kerns the run; it returns one `ShapedGlyph` per glyph with its advance, its horizontal shift and its kerning in thousandths of the font size, and the code points it stands for
+- `TextRun` carries the language and the features a text asks for besides its text and its font, which `TextOptions` hands over for fixed text and for measurement
 - a lookup that names data beyond the font is ignored for the rest of the document; one that reads wrongly is dropped and the glyphs are restored to what it left untouched
+- a lookup is tried at the glyphs it starts with, those in the coverage of its subtables, which are read once per font; the place of a glyph in a coverage table and its class in a class definition are found once and kept, and a ligature set is read for the ligatures that go on with the glyph behind the ligand
+- `TextEncoder` encodes a run once while the run object lives, as the writer asks for the same runs in its passes: planning the resources of every page, collecting the glyphs every font draws and the characters they stand for, and writing the content streams
 - `EncodedText` carries the code units of one segment, which are glyph ids, with the code points each of them stands for and the kerning and shift after and before each of them: a ligature stands for several code points, a part that a decomposition added for none
 - `TextMeasurer` sums the advances and the kerning, so a ligature takes the room of one glyph; there is no kerning between two fonts
 - `ContentStreamBuilder` writes a segment without adjustments as `Tj` and one with adjustments as a `TJ` array, whose numbers move the pen between the glyph strings
@@ -143,7 +150,7 @@ Shaping sits inside that boundary and works on the tables of a font alone:
 Wrapped text blocks sit one level above that:
 
 - `TextBlockLayouter` consumes the shared measurement path and produces deterministic line definitions
-- a paragraph is shaped once and `TextPositions` gives the width between any two offsets of it, so a line is as wide as its part of the paragraph with the kerning between its words; every segment states with `EncodedText::textEnds()` where each of its code units ends in the text, which is what places the glyphs on those offsets
+- a paragraph is shaped once and `TextPositions` gives the width between any two offsets of it, so a line is as wide as its part of the paragraph with the kerning between its words; the public `Document::measureTextPositions()` hands the same positions to a consumer that lays a text out itself; every segment states with `EncodedText::textEnds()` where each of its code units ends in the text, which is what places the glyphs on those offsets
 - wrapping is intentionally narrow: spaces, tabs and explicit newlines, plus deterministic character-based fallback splitting for overlong tokens on the offsets of the same shaping
 - `Page::drawTextBlock()` uses that layout result and then records ordinary text operations rather than introducing a separate PDF text-block writer path
 - optional text-block padding and box styling are computed at the page layer and lowered onto the existing rectangle operation path before the text operations are recorded
@@ -285,7 +292,7 @@ The current internal split is deliberately incremental:
 - external PDF pages are rendered through isolated imported-page Form XObjects, so foreign resource namespaces stay separate from generated document font/image resources
 - `TextEncoder` owns the PDF text-string encoding step instead of the operation objects
 - `WinAnsiEncoding` defines the current alpha text encoding boundary explicitly
-- embedded TrueType text is normalised and shaped for its font by `FontShaper`; fallback fonts are resolved per character against the normalised characters
+- embedded TrueType text is normalised and shaped for its font by `FontShaper`; fallback fonts are resolved piece by piece, a character with the marks behind it being one piece, against the normalised characters
 - `ToUnicodeCMapBuilder` reuses the actual encoded font-code usage so rendering, measurement and extraction fidelity do not drift apart
 - `TextMeasurer` uses the same encoding boundary plus resolved font metrics for width calculation
 - `TextBlockLayouter` owns the current line-breaking and horizontal alignment policy independently from PDF syntax emission

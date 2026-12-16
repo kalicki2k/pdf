@@ -86,10 +86,11 @@ final class TestFont
      *
      * @param array<string, array<string, array{type: int, subtables: list<string>, flag?: int, markFilteringSet?: int}>> $features tag => named lookups
      * @param array<string, array{type: int, subtables: list<string>, flag?: int, markFilteringSet?: int}> $unreferenced lookups that only rules name
+     * @param null|array<string, array{features?: list<string>, required?: null|string, languages?: array<string, array{features?: list<string>, required?: null|string}>}> $scripts scripts by tag with the features and the required feature of their default language, which they lack without both, and their other language systems by tag
      */
-    public static function substitution(array $features, ?string $requiredFeature = null, array $unreferenced = []): string
+    public static function substitution(array $features, ?string $requiredFeature = null, array $unreferenced = [], ?array $scripts = null): string
     {
-        return OpenTypeLayoutFixture::layoutTable($features, $requiredFeature, $unreferenced)['table'];
+        return OpenTypeLayoutFixture::layoutTable($features, $requiredFeature, $unreferenced, $scripts)['table'];
     }
 
     /**
@@ -97,10 +98,11 @@ final class TestFont
      *
      * @param array<string, array<string, array{type: int, subtables: list<string>, flag?: int, markFilteringSet?: int}>> $features tag => named lookups
      * @param array<string, array{type: int, subtables: list<string>, flag?: int, markFilteringSet?: int}> $unreferenced lookups that only rules name
+     * @param null|array<string, array{features?: list<string>, required?: null|string, languages?: array<string, array{features?: list<string>, required?: null|string}>}> $scripts scripts by tag with the features and the required feature of their default language, which they lack without both, and their other language systems by tag
      */
-    public static function positioning(array $features, ?string $requiredFeature = null, array $unreferenced = []): string
+    public static function positioning(array $features, ?string $requiredFeature = null, array $unreferenced = [], ?array $scripts = null): string
     {
-        return OpenTypeLayoutFixture::layoutTable($features, $requiredFeature, $unreferenced)['table'];
+        return OpenTypeLayoutFixture::layoutTable($features, $requiredFeature, $unreferenced, $scripts)['table'];
     }
 
     /**
@@ -192,14 +194,16 @@ final class TestFont
      *
      * @param array<string, string> $tables by tag, such as GSUB, GPOS, GDEF and `kern`
      * @param null|array<int, int> $glyphIds by code point; those of {@see $GLYPH_IDS} when null
+     * @param string $language the language of the text as a BCP 47 tag
+     * @param array<string, bool> $features the OpenType features the text asks for by tag
      *
      * @return list<array{0: int, 1: list<int>}>
      */
-    public static function glyphs(array $tables, string $text, ?array $glyphIds = null): array
+    public static function glyphs(array $tables, string $text, ?array $glyphIds = null, string $language = '', array $features = []): array
     {
         $glyphs = [];
 
-        foreach (self::shape($tables, $text, $glyphIds) as [$glyphId, , , $codePoints]) {
+        foreach (self::shape($tables, $text, $glyphIds, 1000, $language, $features) as [$glyphId, , , $codePoints]) {
             $glyphs[] = [$glyphId, $codePoints];
         }
 
@@ -211,14 +215,16 @@ final class TestFont
      *
      * @param array<string, string> $tables by tag
      * @param null|array<int, int> $glyphIds by code point
+     * @param string $language the language of the text as a BCP 47 tag
+     * @param array<string, bool> $features the OpenType features the text asks for by tag
      *
      * @return list<array{0: int, 1: float, 2: float}>
      */
-    public static function adjustments(array $tables, string $text, ?array $glyphIds = null, int $unitsPerEm = 1000): array
+    public static function adjustments(array $tables, string $text, ?array $glyphIds = null, int $unitsPerEm = 1000, string $language = '', array $features = []): array
     {
         $adjustments = [];
 
-        foreach (self::shape($tables, $text, $glyphIds, $unitsPerEm) as [$glyphId, $kerning, $offset]) {
+        foreach (self::shape($tables, $text, $glyphIds, $unitsPerEm, $language, $features) as [$glyphId, $kerning, $offset]) {
             $adjustments[] = [$glyphId, $kerning, $offset];
         }
 
@@ -247,15 +253,17 @@ final class TestFont
     /**
      * @param array<string, string> $tables by tag
      * @param null|array<int, int> $glyphIds by code point
+     * @param string $language the language of the text as a BCP 47 tag
+     * @param array<string, bool> $features the OpenType features the text asks for by tag
      *
      * @return list<array{0: int, 1: float, 2: float, 3: list<int>}> glyph, kerning, offset and code points
      */
-    public static function shape(array $tables, string $text, ?array $glyphIds = null, int $unitsPerEm = 1000): array
+    public static function shape(array $tables, string $text, ?array $glyphIds = null, int $unitsPerEm = 1000, string $language = '', array $features = []): array
     {
         $shaped = [];
         $font = self::font($tables, $glyphIds, $unitsPerEm);
 
-        foreach (FontShaper::shape($font, self::codePoints($text)) as $glyph) {
+        foreach (FontShaper::shape($font, self::codePoints($text), null, $language, $features) as $glyph) {
             $shaped[] = [$glyph->glyphId, $glyph->kerning, $glyph->offset, $glyph->codePoints];
         }
 

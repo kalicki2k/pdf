@@ -28,6 +28,42 @@ final class CoverageTable
         return null;
     }
 
+    /**
+     * Every glyph the coverage holds, as keys of an array.
+     *
+     * @return array<int, true>
+     */
+    public static function set(OpenTypeReader $reader, int $offset): array
+    {
+        $format = $reader->uint16($offset);
+        $glyphs = [];
+
+        if ($format === 1) {
+            $count = $reader->uint16($offset + 2);
+
+            for ($position = 0; $position < $count; $position++) {
+                $glyphs[$reader->uint16($offset + 4 + ($position * 2))] = true;
+            }
+
+            return $glyphs;
+        }
+
+        if ($format === 2) {
+            $count = $reader->uint16($offset + 2);
+
+            for ($position = 0; $position < $count; $position++) {
+                $record = $offset + 4 + ($position * 6);
+                $end = $reader->uint16($record + 2);
+
+                for ($glyph = $reader->uint16($record); $glyph <= $end; $glyph++) {
+                    $glyphs[$glyph] = true;
+                }
+            }
+        }
+
+        return $glyphs;
+    }
+
     private static function indexInGlyphArray(OpenTypeReader $reader, int $offset, int $glyphId): ?int
     {
         $low = 0;

@@ -15,14 +15,14 @@ Supported today:
 - page insertion, same-document page duplication, same-library document import/append/extract, external PDF append, reordering and safe single-page deletion through typed helpers
 - insert-aware visible TOC page generation before a chosen reference page
 - fixed-position text with built-in Helvetica
-- embedded TrueType fonts registered through `Document::registerFont(...)`
+- embedded TrueType fonts registered through `Document::registerFont(...)`, with the characters a file shows as ranges of code points where a family brings a file per character set
 - UTF-8 text input for embedded TrueType fonts through Unicode codepoint-to-glyph mapping (`cmap` format 4 and 12)
 - the layout that a font carries for its text, read from the font alone in plain PHP: ligatures, kerning and the other default substitutions and horizontal adjustments, for fixed text, text blocks, tables and measurement alike
 - normalisation of text the way a shaping engine does it: a character a font lacks is shown by the parts it is made of, decomposed input shows the glyphs of the composed characters, and syllables of Hangul are formed from their jamo
 - default-ignorable characters such as the soft hyphen, zero-width spaces and joiners show no glyph
-- ordered fallback fonts registered through `Document::registerFallbackFont(...)`; every character the selected font lacks is taken from the first fallback font that has it
-- text width measurement including fallback fonts and character spacing
-- underline, strikethrough and character spacing through `TextOptions` and `TextBlockOptions`
+- ordered fallback fonts registered through `Document::registerFallbackFont(...)` and, for a text alone, through `TextOptions::andFallbackFonts(...)`; as a browser shapes a text of a font family, every character with the marks behind it is taken from the first font of the chain that shows it
+- text width measurement including fallback fonts and character spacing, and the positions of the characters of a text for a consumer that lays it out itself
+- underline, strikethrough and character spacing through `TextOptions` and `TextBlockOptions`, and the language of the text and its OpenType features through `TextOptions`
 - vertical font metrics (ascent, descent, line gap and more) through `Document::fontMetrics(...)`, with the line metrics a layout engine gives a font and all three sets a font carries readable
 - automatic `/ToUnicode` CMaps for the current supported text scope
 - automatic glyph-usage-based subsetting for embedded TrueType fonts
@@ -50,7 +50,7 @@ Explicitly out of scope today:
 - HTML or CSS rendering
 - general automatic page-break management beyond the current narrow block-flow helpers, justification or vertical alignment
 - rich text spans, paragraph styles or a general layout engine
-- script-specific shaping (Indic, South East Asian, Arabic), bidirectional text, the attachment of marks by a font's positioning tables, variable font instances, color emoji fonts or richer text measurement
+- script-specific shaping (Indic, South East Asian, Arabic), bidirectional text, the attachment of marks by a font's positioning tables, variable font instances or color emoji fonts
 - transparency for drawing operations (PNG alpha is supported through soft masks), gradients, CMYK, ICC profiles, clipping, transforms or a general path API
 - arbitrary PDF editing, selective page-range import, merge/split suites or broad external PDF manipulation
 - bulk or range page deletion or selective cross-document page import
@@ -158,11 +158,15 @@ Coordinates and sizes use PDF points. Negative `x` and `y` coordinates are allow
 - `Document::movePageAfter(Page $page, Page $referencePage): self`
 - `Document::removePage(Page $page): self`
 - `Document::insertOutlineTableOfContentsBefore(Page $referencePage, TableOfContentsPagePlan $plan, ?TableOfContentsOptions $options = null): TableOfContentsInsertionResult`
-- `Document::registerFont(string $path): Font`
-- `Document::registerFallbackFont(string $path): Font`
+- `Document::registerFont(string $path, ?array $characterRanges = null): Font`
+- `Document::registerFallbackFont(string $path, ?array $characterRanges = null): Font`
 - `Document::setUnsupportedTextBehavior(UnsupportedTextBehavior $behavior): self`
 - `Document::fontMetrics(?Font $font = null): FontMetrics`
-- `Document::measureTextWidth(string $text, float $fontSize, ?TextOptions $options = null): float`
+- `Document::measureTextWidth(string $text, float $fontSize, ?TextOptions $options = null): float
+- `Document::measureTextPositions(string $text, float $fontSize, ?TextOptions $options = null): TextPositions`
+- `TextPositions::offsets(): list<int>`
+- `TextPositions::widthAt(int $offset): float`
+- `TextPositions::widthBetween(int $from, int $to): float`
 - `Document::flowTextBlock(string $text, Page $startPage, TextFlowPlan $plan, ?TextBlockOptions $options = null): TextFlowResult`
 - `Document::flowTable(Table $table, Page $startPage, TableFlowPlan $plan, ?TableOptions $options = null): TableFlowResult`
 - `Document::flowContent(ContentSequence $content, Page $startPage, ContentFlowPlan $plan): ContentFlowResult`
@@ -282,9 +286,11 @@ Current embedded-font text scope:
 
 - built-in Helvetica covers WinAnsi; any other character is taken from the fallback fonts
 - embedded TrueType fonts accept UTF-8 input when the font or a fallback font has a glyph for a character or for the parts it is made of
-- `Document::registerFallbackFont(string $path)` appends a font to the document's ordered fallback chain; every uncovered character is taken from the first chain font that has it, for rendering, measurement, `/ToUnicode` and subsetting alike
+- `Document::registerFont(string $path, ?array $characterRanges = null)` registers a file, with the characters it shows as `[from, to]` pairs of code points where they are given, as the `unicode-range` of a CSS `@font-face` rule limits a file. The font takes no character outside them, neither as it is nor as its parts, and the same file under other ranges is another font
+- `Document::registerFallbackFont(string $path, ?array $characterRanges = null)` appends a font to the document's ordered fallback chain; every uncovered character is taken from the first chain font that has it, for rendering, measurement, `/ToUnicode` and subsetting alike
+- `TextOptions::andFallbackFonts([...])` gives a text its own fallback fonts, which come before those of the document. As a browser shapes a text of a font family, the chain is gone through in order and every font takes the characters that it shows of those still open, a character with the marks behind it as one piece; a character that a font lacks it shows as its parts where it has them. It acts on fixed text and on measurement; text blocks, tables, page numbers and TOC entries take the fallback fonts of the document
 - a character that no font covers raises `Kalle\Pdf\Exception\UnsupportedTextException`; `Document::setUnsupportedTextBehavior(UnsupportedTextBehavior::Replace)` renders it as U+FFFD from the first chain font that has it or drops it when none does
-- same-library import and append carry the source fallback chain over so imported pages keep rendering
+- same-library import and append carry the fallback fonts of the source over, those of the document and those of its texts, so imported pages keep rendering
 - embedded TrueType fonts are written as subsetted `Type0 + CIDFontType2 + Identity-H` fonts based on actual glyph usage in the document
 - empty text draws nothing and needs no font
 - no bidirectional layout, script-specific shaping or mark attachment; see Text Shaping Scope
@@ -300,16 +306,20 @@ Supported today, for the selected font and every fallback font on its own:
 - substitutions of the font's `GSUB` table: one glyph for another, one glyph for several, alternates, ligatures, and those applied when a context matches (lookup types 1 to 8)
 - horizontal adjustments of the font's `GPOS` table: single and pair adjustments, and those applied when a context matches (lookup types 1, 2, 7, 8 and 9); of an adjustment, the horizontal placement and the advance count
 - the legacy `kern` table for a font that carries kerning there and not in `GPOS`
-- the features a shaper applies by default: `ccmp`, `rlig`, `calt`, `clig`, `liga`, `rclt` for substitutions, and `dist` and `kern` for adjustments on top of those, plus the lookups a font marks as required
+- the features a shaper applies by default to horizontal text from left to right: `rvrn` first, then `ccmp`, `locl`, `rlig`, `calt`, `clig`, `liga`, `rclt`, `mark`, `mkmk`, `abvm` and `blwm` for substitutions, and `dist`, `kern`, `curs`, `ltra` and `ltrm` for adjustments on top of those, plus the lookups a font marks as required
+- the script of the text, taken from its characters: a text in several scripts is shaped script by script, each with the script of the font that matches its ISO 15924 code, where a digit, a space or a mark takes the script of its neighbours; the tags of the Indic scripts with the numbers 2 and 3 are tried before the plain one, and `DFLT`, `dflt` and `latn` stand in when a font has none of them
+- the language of the text through `TextOptions::andLanguage(...)` as a BCP 47 tag such as `de`, `tr` or `zh-Hant`, which selects the language system of the font's scripts, as the Romanian comma below s and t or the Catalan `l·l`; the tag is looked up in the language system tags of the OpenType specification and in the ISO 639 codes, and a text without a language takes the default forms of its script
+- the features a text asks for through `TextOptions::andOpenTypeFeatures([...])`, by their tag switched on or off, such as `['tnum' => true]` for tabular figures or `['liga' => false]`; a feature that is on by default is switched off the same way
 - the same shaped text wherever text is measured or drawn, so text blocks, tables, page numbers and TOC entries wrap on widths that include kerning and ligatures
 - a lookup that names data beyond the font is ignored; a lookup the font states wrongly is dropped and leaves its glyphs as they were
 
 Not supported today:
 
-- the script and the language of the text, which are not told: only the default language system of every script of a font is read, and `locl` is not applied
-- the lookups that attach marks to their base or to another mark (`GPOS` lookup types 3 to 6), and `curs`; a mark is drawn where the outline of its glyph sits, which is on top of its base in fonts that design it so
+- the lookups that attach marks to their base or to another mark (`GPOS` lookup types 3 to 6), and `curs`; a mark is drawn where the outline of its glyph sits, which is on top of its base in fonts that design it so. A glyph that a font classes as a mark keeps the advance of its width table, where a shaper gives it none
+- the private-use subtags `-hbsc` and `-hbot` of a language tag, which name a script or a language system directly
 - script-specific shaping such as Indic, South East Asian or the joining forms of Arabic
 - bidirectional text: the glyphs are laid out in the order of the input
+- the language and the features of a text in text blocks, tables, page numbers and TOC entries, which take the default forms; `TextOptions` carries both for fixed text and for measurement
 - instances of a variable font other than the one its tables describe
 - vertical text
 
@@ -329,23 +339,27 @@ Not supported today:
 - default-ignorable characters are dropped from the text, so they are missing when it is copied out of the PDF
 - the tone marks of Hangul and the `ljmo`, `vjmo` and `tjmo` features of old Hangul
 
-`tools/generate-unicode-normalization.php` writes the table class from the files of one Unicode version; see its header. The data files are subject to the Unicode License, of which `LICENSE-UNICODE.txt` carries the notice.
+`tools/generate-unicode-normalization.php` writes the table class from the files of one Unicode version; see its header. The data files are subject to the Unicode License, of which `LICENSE-UNICODE.txt` carries the notice. The same goes for the script of every character, which `tools/generate-unicode-script.php` writes from `Scripts.txt` and `PropertyValueAliases.txt`.
 
 ## Text Measurement Scope
 
 Supported today:
 
 - `Document::measureTextWidth(...)`
+- `Document::measureTextPositions(...)`: the text is shaped once and `TextPositions` names the place behind every character of it with the width of the text up to it, in PDF points; the width between two of those places is that of the piece of text in between with the kerning and the ligatures at its ends as the whole text shapes them. A consumer that breaks a text into lines itself, as a layout engine does, measures once and reads every piece out of the positions
 - built-in Helvetica on the current WinAnsi path
 - registered embedded TrueType fonts on the same UTF-8 path used by rendering, including the shaping of Text Shaping Scope: a ligature counts as one glyph and kerning narrows or widens a pair
-- fallback fonts: a character is measured with the same font that renders it
+- fallback fonts, those of the document and those of the text through `TextOptions::andFallbackFonts(...)`: a character is measured with the same font that renders it, and the fonts of a text shape their pieces of it separately
 - character spacing through `TextOptions::withCharacterSpacing(...)`; it is added between characters and never after the last one
+- the language of the text and the OpenType features it asks for through `TextOptions::andLanguage(...)` and `TextOptions::andOpenTypeFeatures(...)`, as described under [Text Shaping Scope](#text-shaping-scope)
 - automatic `/ToUnicode` CMaps for copy/search/extraction fidelity within those same scopes
 
 Not supported today:
 
 - kerning between two fonts, where a run changes from the selected font to a fallback font
 - anything beyond Text Shaping Scope
+
+The offsets of `TextPositions` count bytes of the UTF-8 text, and `offsets()` lists them; an offset that is neither the start of the text nor the place behind a character raises `ValidationException`. The widths belong to the whole measured text: a piece carries the kerning and the ligatures it has in that text, so the same characters in another text can be wider or narrower.
 
 Measurement is deterministic and returns widths in PDF points. The advance widths and the kerning of an embedded font are exact, not rounded to thousandths of the font size; a PDF states them with their hundredths, so a viewer places the glyphs where the measurement put them.
 
