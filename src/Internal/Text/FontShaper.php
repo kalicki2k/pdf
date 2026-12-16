@@ -415,6 +415,9 @@ final class FontShaper
                 continue;
             }
 
+            // The glyphs as they are before the lookup, for the case that it cannot be read. The copy is taken
+            // once per lookup: one per glyph would make every change to the glyphs copy them all.
+            $itemsBefore = $run->items;
             $index = 0;
 
             while ($index < $run->count()) {
@@ -426,13 +429,11 @@ final class FontShaper
                     continue;
                 }
 
-                $itemsBefore = $run->items;
-
                 try {
                     $consumed = $applier->apply($run, $lookupIndex, $index);
                 } catch (InvalidFontException) {
-                    // A lookup that cannot be read is dropped, and the glyphs are restored to what the
-                    // lookup left untouched before it.
+                    // A lookup that cannot be read is dropped, and the glyphs return to how they were before
+                    // it, as if it had never applied.
                     $run->items = $itemsBefore;
                     $applier->disable($lookupIndex);
 

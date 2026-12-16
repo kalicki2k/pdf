@@ -11,6 +11,10 @@ The project uses a simple changelog with explicit alpha scope notes instead of r
 - The advance widths and the kerning of an embedded font are no longer rounded to thousandths of the font size: text is measured with the exact values, a PDF states the widths with their hundredths in `/W` and the kerning with two decimals in the text array, and a viewer places the glyphs where the measurement put them
 - Text blocks shape a paragraph in one piece, as a layout engine does, and break the lines by the shaped width of each line, so the kerning between the words counts for the break and for the alignment; before, the widths of the words were added up and a line could be up to two points wider than it was drawn
 
+### Fixed
+
+- Shaping grew quadratically with the length of a text, because the glyphs were copied before every glyph for the case that a lookup cannot be read; the copy is taken once per lookup, which makes a text of 16,000 characters three times faster
+
 ## [0.1.0-alpha1] - 2026-12-15
 
 ### Added
